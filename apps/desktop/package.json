@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
-    "test": "node --test src/",
+    "test": "node --test \"src/**/*.test.ts\"",
     "preview": "node scripts/preview.mjs",
     "tauri": "tauri",
     "gate": "node scripts/preview.mjs && node scripts/dpi-gate.mjs && node scripts/ui-flows.mjs",
