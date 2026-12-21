@@ -36,6 +36,14 @@ fn part(bytes: &[u8], path: &str) -> String {
     s
 }
 fn change(data: &[u8], name: &str, bytes: &[u8]) -> Vec<u8> {
+    change_with_options(data, name, bytes, SimpleFileOptions::default())
+}
+fn change_with_options(
+    data: &[u8],
+    name: &str,
+    bytes: &[u8],
+    options: SimpleFileOptions,
+) -> Vec<u8> {
     let mut zip = ZipArchive::new(Cursor::new(data)).unwrap();
     let mut out = ZipWriter::new(Cursor::new(vec![]));
     for i in 0..zip.len() {
@@ -44,7 +52,7 @@ fn change(data: &[u8], name: &str, bytes: &[u8]) -> Vec<u8> {
             out.raw_copy_file(f).unwrap();
         }
     }
-    out.start_file(name, SimpleFileOptions::default()).unwrap();
+    out.start_file(name, options).unwrap();
     out.write_all(bytes).unwrap();
     out.finish().unwrap().into_inner()
 }
@@ -156,7 +164,7 @@ fn excel_s1_caches_and_selected_columns() {
     assert_eq!(
         archive.by_name(BOOK).unwrap().system(),
         zip::System::Unix,
-        "请对重写的 ZIP 部件显式固定创建系统，避免平台默认值改变整包摘要"
+        "请保留原工作簿部件的 ZIP 创建系统，避免平台默认值改变整包摘要"
     );
     assert!(part(masked, BOOK).contains("fullCalcOnLoad=\"1\""));
     assert!(!part(masked, S2).contains("73132"));
@@ -837,6 +845,44 @@ fn clean_carrier(format: Format, src: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn rewritten_part_keeps_zip_system_across_platforms() {
+    let clean = clean_carrier(Format::Docx, WORD);
+    let xml = part(&clean, DOC).replacen(
+        "<w:body>",
+        "<w:body><w:p><w:r><w:t>合成标记Q7</w:t></w:r></w:p>",
+        1,
+    );
+    for system in [zip::System::Dos, zip::System::Unix] {
+        let src = change_with_options(
+            &clean,
+            DOC,
+            xml.as_bytes(),
+            SimpleFileOptions::default().system(system),
+        );
+        let mut p = Project::new("合成跨平台往返".into()).unwrap();
+        p.add(EntityKind::Sensitive, "合成标记Q7".into(), vec![])
+            .unwrap();
+        let masked = p
+            .doc_export_masked(&[input(Format::Docx, &src, &track())], &Options::default())
+            .unwrap()
+            .files
+            .remove(0)
+            .data;
+        assert!(!part(&masked, DOC).contains("合成标记Q7"));
+        let mut archive = ZipArchive::new(Cursor::new(&masked)).unwrap();
+        assert_eq!(
+            archive.by_name(DOC).unwrap().system(),
+            system,
+            "请继承源部件的 ZIP 创建系统，不要使用宿主平台默认值"
+        );
+        let restored = p
+            .doc_save_restored(input(Format::Docx, &masked, &track()), Selection::default())
+            .unwrap();
+        assert!(restored.data == src, "请保持 {system:?} 文档的逐字节往返");
+    }
+}
+
+#[test]
 fn securities_in_native_tables_and_returned_files() {
     const SST: &str = "xl/sharedStrings.xml";
     let row = |name: &str, code: &str| {
@@ -1451,10 +1497,17 @@ fn thousand_entity_workbook() {
             )
             .unwrap();
         }
-        let xml = part(&data, sheet);
+        let mut xml = part(&data, sheet);
         let lo = xml.find("<sheetData>").unwrap() + 11;
         let hi = xml.find("</sheetData>").unwrap();
-        data = modify(&data, sheet, &xml[lo..hi], &rows);
+        // 黄金样本固定输入字节，沿用原始合成工作簿的 Unix 标记。
+        xml.replace_range(lo..hi, &rows);
+        data = change_with_options(
+            &data,
+            sheet,
+            xml.as_bytes(),
+            SimpleFileOptions::default().system(zip::System::Unix),
+        );
     }
     let policy = Policy::default();
     let start = std::time::Instant::now();
