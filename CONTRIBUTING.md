@@ -18,6 +18,7 @@ npm --prefix apps/desktop ci --offline --ignore-scripts --no-audit --no-fund
 npm --prefix apps/desktop run build
 npm --prefix apps/desktop test
 npm --prefix apps/desktop run gate
+python3 scripts/test_macos_package.py
 python3 scripts/test_oss_audit.py
 python3 scripts/oss-audit.py
 ~~~

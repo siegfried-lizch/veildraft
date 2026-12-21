@@ -56,7 +56,7 @@ def prepare(directory, runtime):
     assets(directory, runtime)
 
 
-def inspect_archive(path, runtime):
+def inspect_archive(path, runtime, *, mac_signed_hashes=None):
     prefix = "" if runtime == WIN else "VeilDraft.app/Contents/Resources/"
     required = {prefix + "LICENSE", prefix + "THIRD_PARTY_NOTICES"}
     if runtime == WIN:
@@ -74,6 +74,13 @@ def inspect_archive(path, runtime):
             name = "ONNXRuntime-" + name
         expected[prefix + "ner/" + name] = digest
     expected[prefix + "ner/DATA_PROVENANCE.md"] = sha256((ROOT / "DATA_PROVENANCE.md").read_bytes()).hexdigest()
+    # 仅本机签名流程传入刚签过的副本摘要。普通发行校验始终使用上游原件摘要。
+    if mac_signed_hashes is not None:
+        if runtime != MAC:
+            raise ValueError("签后摘要仅适用于 macOS")
+        pdfium, ort = mac_signed_hashes
+        expected[prefix + "libpdfium.dylib"] = pdfium
+        expected[prefix + "ner/" + MAC] = ort
     with ZipFile(path) as archive:
         files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
         if len(files) != len(set(files)) or set(files) != required | expected.keys():

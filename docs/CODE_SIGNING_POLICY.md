@@ -13,6 +13,23 @@
 
 摘要能检查文件是否与发布清单一致，无法验证发布者身份。来源存疑、校验不符或设备策略禁止运行时，请勿运行，并通过项目问题区报告。
 
-## 后续计划
+## macOS 正式构建与验收
 
-计划在公开版稳定后申请 SignPath Foundation 的开源项目免费签名服务，并在具备条件后接入 Apple Developer ID 签名与公证。审批和接入进度将随版本更新，具体签名状态以该版发行说明为准。
+[本地打包脚本](../scripts/package-macos.sh)支持 Developer ID Application 签名和 Apple 公证。正式流程尚待使用发布证书实测，已发布的 v1.0.0 文件没有变更。默认构建仍使用临时签名，设置 `VEILDRAFT_MAC_DEVELOPMENT=1` 仅供本机开发验包。这两种模式都不能作为正式公证的证明。
+
+维护者在 Apple Silicon 上按 [构建说明](../README.md) 准备双模型和依赖。在钥匙串中配置与私钥配对的有效 Developer ID Application 证书，按 [Apple 公证说明](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) 用 `xcrun notarytool store-credentials` 交互保存凭据。不要将密码、私钥或回执放入源码、命令行参数或发行附件。
+
+仅在获准向 Apple 提交时运行以下命令。团队标识和配置名用本机实际值替换。
+
+~~~sh
+VEILDRAFT_MAC_TEAM_ID='团队标识' VEILDRAFT_NOTARY_PROFILE='钥匙串配置名' \
+  VEILDRAFT_NER_DIR="$PWD/target/ner" bash scripts/package-macos.sh --notarize
+~~~
+
+脚本先核验上游摘要，分别签署 PDFium 与 ONNX Runtime 的副本，再将签后摘要编入应用。应用和动态库必须来自同一团队。双模型推理和篡改拒载通过后，脚本向 Apple 提交应用压缩包，收到 `Accepted` 后把票据装订到应用，再重新生成 ZIP。随后用已装订的应用制作只读 DMG，单独签名、提交和装订。支持 `diskutil image create from` 的系统使用仅含 VeilDraft.app 的父目录制盘，旧系统沿用 `hdiutil create`。脚本只读挂载成品，核对卷根的应用与原件逐文件一致，并复验签名。
+
+只有当此次命令成功退出，解压出的应用和磁盘映像均通过 `codesign`、`stapler validate` 和 `spctl` 检查，才使用本次生成的发行件。两次提交的 JSON 回执保存在脚本打印的 `target/notary.*` 目录。提交中断应先按编号查询状态，避免重复提交。发行前须核对版本和最终摘要，并在发行说明中明确该版签名状态。
+
+## Windows
+
+Windows 便携包仍未签名。计划申请 SignPath Foundation 开源项目免费签名服务，接入后再更新对应版本的说明。
