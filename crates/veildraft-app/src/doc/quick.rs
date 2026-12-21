@@ -40,6 +40,7 @@ struct RestoreFile {
     origin: Option<Origin>,
 }
 struct Restore {
+    pack: Option<(Project, Selection)>,
     batch_id: String,
     files: Vec<RestoreFile>,
     suspects: Suspects,
@@ -323,12 +324,33 @@ pub struct KeyImport {
     password: SecretField,
 }
 pub fn import_key(state: &AppState, r: KeyImport) -> CmdResult<Value> {
+    import_with_policy(state, r, false)
+}
+pub(crate) fn import_with_policy(
+    state: &AppState,
+    r: KeyImport,
+    persist: bool,
+) -> CmdResult<Value> {
     if ext_of(&r.path) != "vdkey" || !r.path.is_absolute() {
         return Err(invalid());
     }
     let mut p = Payload::import_key(&read_input(&r.path)?, r.password.0)?;
     let mut store = lock(&state.quick);
     let disk = core::list(&state.data_dir()?)?;
+    if persist {
+        let prefs = state.checked_prefs()?.quick_settings;
+        if prefs.memory_only_mode
+            || prefs.retention == Retention::OnExit
+            || store.memory.contains_key(&p.meta.batch_id)
+            || disk.iter().any(|m| m.batch_id == p.meta.batch_id)
+        {
+            return Err(invalid());
+        }
+        p.retention = prefs.retention;
+        p.meta.expires_at = p.retention.deadline(p.meta.created_at);
+        core::save_batch(&state.data_dir()?, &mut p)?;
+        return Ok(json!({"batch":item(&p.meta,Some(&p),false)}));
+    }
     while disk.iter().any(|m| m.batch_id == p.meta.batch_id)
         || store.memory.contains_key(&p.meta.batch_id)
     {
@@ -453,7 +475,7 @@ pub fn inspect(
     r: Inspect,
     channel: Option<&Channel<ProgressDto>>,
 ) -> CmdResult<Value> {
-    if settings::loading(state) {
+    if state.mobile.is_none() && settings::loading(state) {
         return Err(CommandError::new(Code::Loading).detail("state", json!("Loading")));
     }
     let mut progress = Progress::new(state, &r.task_id, channel);
@@ -528,6 +550,20 @@ pub fn inspect(
         }
     }
     let mut out = json!({"nerEngine":settings::status(state)});
+    if let Some(m) = &state.mobile {
+        let count = text.map_or_else(
+            || {
+                fragments
+                    .iter()
+                    .map(|(_, f)| f.text.chars().count())
+                    .sum::<usize>()
+            },
+            |t| t.chars().count(),
+        );
+        out["textCharCount"] = json!(count);
+        out["exceedsMobileModelLengthLimit"] = json!(count > 20000);
+        out["modelSkippedDueToLength"] = json!(count > 20000 && !lock(&m.runtime).allow_large);
+    }
     let flow = core::detect_flow(mask.len(), restore.len(), paths.is_empty(), r.force_flow);
     out["detectedFlow"] = json!(flow);
     store.scans.clear();
@@ -665,7 +701,8 @@ pub fn export(
         return Err(CommandError::new(Code::PlanStale).detail("rescanRequired", true.into()));
     }
     let settings = state.checked_prefs()?.quick_settings;
-    let memory = settings.memory_only_mode;
+    let memory = settings.memory_only_mode
+        || (state.mobile.is_some() && settings.retention == Retention::OnExit);
     let retention = if memory {
         Retention::OnExit
     } else {
@@ -674,7 +711,7 @@ pub fn export(
     let public = s
         .scan
         .allow(&r.confirmed_public_residue_allow, r.plan_version)?;
-    let mut prepared = prepare(&s.scan, &r.file_policies)?;
+    let mut prepared = prepare_with_defaults(&s.scan, &r.file_policies, state.mobile.is_some())?;
     let mut texts = vec![];
     for (file, policy) in prepared.files.iter().zip(&mut prepared.policies) {
         policy.images.get_or_insert(Images::Remove);
@@ -738,6 +775,9 @@ pub fn export(
     }
     progress.send("ScanningResidue", 0, 1, "正在复查文件残留", true);
     progress.check()?;
+    if state.mobile.is_some() {
+        plan.check_mobile_review(&opts)?;
+    }
     let exported = match plan.preview(&project, &inputs(&prepared), &opts) {
         Ok(preview) => preview.commit(&mut project)?,
         Err(e) => return Err(s.scan.error(e)),
@@ -965,12 +1005,89 @@ fn restore(
     text: bool,
     progress: &mut Progress,
 ) -> CmdResult<Value> {
-    let project = p.project();
+    let mut out = restore_project(
+        store,
+        p.project(),
+        Selection::default(),
+        Some(&p.meta.batch_id),
+        files,
+        text,
+        progress,
+    )?;
+    out["matchedBatch"] = item(
+        &p.meta,
+        Some(p),
+        store.memory.contains_key(&p.meta.batch_id),
+    );
+    Ok(out)
+}
+
+pub(crate) fn preview_pack(
+    state: &AppState,
+    source: Source,
+    project: Project,
+    batch: Option<&str>,
+    task: &str,
+    ch: &Channel<ProgressDto>,
+) -> CmdResult<Value> {
+    let mut progress = Progress::new(state, task, Some(ch));
+    let selection = Selection {
+        batch: batch.map(unhex).transpose()?,
+        file: None,
+    };
+    if selection
+        .batch
+        .is_some_and(|id| !project.batches().iter().any(|b| b.id == id))
+    {
+        return Err(invalid());
+    }
+    let (files, text) = source.read()?;
+    restore_project(
+        &mut lock(&state.quick),
+        project,
+        selection,
+        None,
+        &files,
+        text,
+        &mut progress,
+    )
+}
+
+pub(crate) fn pack_matches(source: &Source, project: &Project) -> CmdResult<bool> {
+    let (files, _) = source.read()?;
+    for f in files {
+        match project.doc_preview_restore(
+            Input {
+                format: f.format,
+                data: &f.data,
+                policy: &Default::default(),
+            },
+            Selection::default(),
+        ) {
+            Ok(r) if !r.report.exact_items.is_empty() || !r.report.variant_items.is_empty() => {
+                return Ok(true);
+            }
+            Err(CoreError::Selection(_)) => return Ok(true),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+fn restore_project(
+    store: &mut Store,
+    project: Project,
+    selection: Selection,
+    batch: Option<&str>,
+    files: &[ScanFile],
+    text: bool,
+    progress: &mut Progress,
+) -> CmdResult<Value> {
     let mut report = ReportDto::default();
     let mut suspects = Suspects::new();
     let mut outputs = vec![];
     let id = new_id("quick-restore");
-    let mut out = json!({"quickRestoreSessionId":id,"matchedBatch":item(&p.meta,Some(p),store.memory.contains_key(&p.meta.batch_id))});
+    let mut out = json!({"quickRestoreSessionId":id});
     for (n, f) in files.iter().enumerate() {
         progress.send("Restoring", n, files.len(), "正在还原并核对代号", true);
         progress.check()?;
@@ -980,7 +1097,7 @@ fn restore(
             policy: &Default::default(),
         };
         let restored = project
-            .doc_preview_restore(input, Selection::default())
+            .doc_preview_restore(input, selection)
             .map_err(|e| match e {
                 CoreError::Selection(ids) => CommandError::new(Code::QuickAmbiguous)
                     .detail("candidateCount", json!(ids.len())),
@@ -1011,7 +1128,8 @@ fn restore(
     store.restores.insert(
         id,
         Restore {
-            batch_id: p.meta.batch_id.clone(),
+            batch_id: batch.unwrap_or_default().to_owned(),
+            pack: batch.is_none().then_some((project, selection)),
             files: outputs,
             suspects,
             is_text: text,
@@ -1042,14 +1160,19 @@ pub fn save_in(state: &AppState, r: Save, documents: Option<PathBuf>) -> CmdResu
         .restores
         .get(&r.quick_restore_session_id)
         .ok_or_else(|| CommandError::new(Code::Expired))?;
-    let (p, _) = store.get(state, &job.batch_id)?;
+    let (project, selection, short) = match &job.pack {
+        Some((p, sel)) => (p.copy_for_restore(), *sel, None),
+        None => {
+            let (p, _) = store.get(state, &job.batch_id)?;
+            (p.project(), Selection::default(), Some(p.meta.short_code))
+        }
+    };
     let mut taken = BTreeSet::new();
     let mut paths = vec![];
     let checks = checked(&job.suspects, &r.confirmed_suspect_ids)?;
     let mut report = ReportDto::default();
     let mut outputs = vec![];
     let mut text = None;
-    let project = p.project();
     let mut saved_files = vec![];
     let root = output_root(
         job.files.first().and_then(|f| f.origin.as_ref()),
@@ -1071,7 +1194,7 @@ pub fn save_in(state: &AppState, r: Save, documents: Option<PathBuf>) -> CmdResu
                 data: bytes,
                 policy: &Default::default(),
             },
-            Selection::default(),
+            selection,
             checks.get(&n).map_or(&[], Vec::as_slice),
         )?;
         report.append(file_report(
@@ -1117,7 +1240,7 @@ pub fn save_in(state: &AppState, r: Save, documents: Option<PathBuf>) -> CmdResu
 
     let first = paths.first().cloned().unwrap_or_default();
     store.restores.remove(&r.quick_restore_session_id);
-    let mut out = json!({"outputPath":first,"outputFileName":file_name(&first),"matchedBatchShortCode":p.meta.short_code,"report":report});
+    let mut out = json!({"outputPath":first,"outputFileName":file_name(&first),"matchedBatchShortCode":short,"report":report});
     remember_root(state, &root, &mut out);
     if !saved_files.is_empty() {
         out["savedFiles"] = json!(saved_files)

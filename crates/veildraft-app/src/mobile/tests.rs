@@ -361,3 +361,252 @@ fn invalid_output_and_error_details_never_disclose_input() {
     assert!(!dto.to_string().contains("合成隐私"));
     assert_eq!(dto["detail"]["planVersion"], 2);
 }
+
+impl Test {
+    fn keyed() -> (Self, Value) {
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let cache = root.join("cache");
+        let data = root.join("data");
+        fs::create_dir(&cache).unwrap();
+        fs::create_dir(&data).unwrap();
+        let args = json!({"platform":"ios","dataDir":data,"cacheDir":cache,"deviceMasterKeyHex":"83".repeat(32)});
+        let t = Self {
+            bus: Bus::new(),
+            cache,
+            _dir: dir,
+        };
+        let init = t.ok("mobile_init", args.clone());
+        assert_eq!(init["quickSettings"]["memoryOnlyMode"], false);
+        (t, args)
+    }
+}
+#[test]
+fn device_storage_restart_and_clear() {
+    let (mut t, init) = Test::keyed();
+    let sample = "李律师支付12345元。";
+    let out = t.export(&t.inspect(text(sample), "Mask"));
+    let id = &out["batch"]["batchId"];
+    assert_eq!(out["memoryOnly"], false);
+    let key = t.ok(
+        "quick_export_key_file",
+        json!({"batchId":id,"password":"合成口令"}),
+    );
+    let path = &key["outputPath"];
+    t.ok("quick_delete_batch", json!({"batchId":id}));
+    assert_eq!(
+        t.call(
+            "quick_import_key_file",
+            json!({"path":path,"password":"wrong"})
+        )["error"]["code"],
+        "ERR_CRYPTO_UNLOCK_FAILED"
+    );
+    let r = t.ok(
+        "quick_import_key_file",
+        json!({"path":path,"password":"合成口令","persistToDisk":true}),
+    );
+    assert_eq!(r["batch"]["memoryOnly"], false);
+    assert_eq!(r["batch"]["retentionAtCreation"], "Days7");
+    t.ok(
+        "rules_quick_upsert",
+        json!({"term":"星河能源","action":"Block"}),
+    );
+    t.ok("app_update_settings", json!({"retention":"Days30"}));
+    let root = t._dir.path().join("data");
+    let blob = fs::read(root.join("global-rules.age")).unwrap();
+    assert!(blob.starts_with(b"age-encryption.org/v1"));
+    assert!(!String::from_utf8_lossy(&blob).contains("星河能源"));
+    t.bus = Bus::new();
+    let mut wrong = init.clone();
+    wrong["deviceMasterKeyHex"] = json!("42".repeat(32));
+    assert_eq!(t.call("mobile_init", wrong)["ok"], false);
+    assert_eq!(
+        t.ok("mobile_init", init)["quickSettings"]["retention"],
+        "Days30"
+    );
+    assert_eq!(
+        t.ok("rules_get_global", json!({}))["block"],
+        json!(["星河能源"])
+    );
+    assert_eq!(t.ok("quick_list_batches", json!({}))["diskBatchCount"], 1);
+    assert_eq!(
+        t.save(text(out["maskedText"].as_str().unwrap()))["restoredText"],
+        sample
+    );
+    let r = t.ok(
+        "quick_clear_all_batches",
+        json!({"scope":"All","includeReadonlyPacks":true}),
+    );
+    assert_eq!(r["deletedCount"], 1);
+    assert_eq!(r["failedCount"], 0);
+    assert!(!root.join("global-rules.age").exists());
+    assert!(!root.join("identity.sealed").exists());
+    assert_eq!(t.ok("quick_list_batches", json!({}))["diskBatchCount"], 0);
+}
+
+#[test]
+fn pack_preview_is_readonly_and_expires_on_delete() {
+    use veildraft_core::{model::Kind, vault::Vault};
+    let (mut t, init) = Test::keyed();
+    let mut p = Project::new("合成".into()).unwrap();
+    for name in [
+        "星河能源有限公司",
+        "星港能源有限公司",
+        "星岛能源有限公司",
+        "星湖能源有限公司",
+        "星溪能源有限公司",
+    ] {
+        p.add(Kind::Company, name.into(), vec![]).unwrap();
+    }
+    for text in ["星河能源有限公司", "星港能源有限公司"] {
+        p.text_mask_inline(text, &Default::default(), true).unwrap();
+    }
+    let (vault, _) = Vault::create(&t._dir.path().join("source"), p, "合成口令".into()).unwrap();
+    let bytes = vault
+        .export_pack("source", "1.0.0", 123, "合成口令".into())
+        .unwrap();
+    let path = t.cache.join("inbox/desktop.veildraft-pack");
+    fs::write(&path, bytes).unwrap();
+    let check = t.ok(
+        "pack_inspect_readonly",
+        json!({"taskId":"unlock","path":path,"password":"合成口令"}),
+    );
+    assert_eq!(check["entityCount"], 5);
+    assert_eq!(check["batchCount"], 2);
+    let id = &check["projectId"];
+    t.ok(
+        "pack_import_readonly",
+        json!({"packSessionId":check["packSessionId"]}),
+    );
+    t.bus = Bus::new();
+    assert_eq!(t.ok("mobile_init", init)["readonlyPackCount"], 1);
+    let source = text("[公司A]");
+    assert_eq!(
+        t.ok("quick_match_batches", json!({"source":source}))["candidates"][0]["targetId"],
+        *id
+    );
+    let args = json!({"taskId":"read","targetKind":"ReadonlyPack","targetId":id,"source":source,"projectBatchId":check["batchIds"][0]});
+    assert_eq!(
+        t.call("quick_export_masked", args.clone())["error"]["code"],
+        "ERR_MOBILE_PACK_READONLY"
+    );
+    let preview = t.ok("quick_preview_restore", args.clone());
+    assert_eq!(preview["restoredText"], "星河能源有限公司");
+    assert_eq!(
+        t.ok(
+            "quick_save_restored",
+            json!({"quickRestoreSessionId":preview["quickRestoreSessionId"]})
+        )["restoredText"],
+        preview["restoredText"]
+    );
+    let again = t.ok("quick_preview_restore", args);
+    t.ok("pack_delete_readonly", json!({"projectId":id}));
+    assert_eq!(
+        t.call(
+            "quick_save_restored",
+            json!({"quickRestoreSessionId":again["quickRestoreSessionId"]})
+        )["ok"],
+        false
+    );
+}
+
+#[test]
+fn temp_scope_and_pressure() {
+    let t = Test::new();
+    let keep = t.cache.join("inbox/keep.txt");
+    fs::write(&keep, "keep").unwrap();
+    fs::write(t.cache.join("inbox/old.txt"), "old").unwrap();
+    fs::write(t.cache.join("outbox/old.txt"), "old").unwrap();
+    let outside = t._dir.path().join("outside");
+    fs::write(&outside, "outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, t.cache.join("inbox/link")).unwrap();
+    let r = t.ok(
+        "mobile_cleanup_temp",
+        json!({"scope":"Inbox","keepPaths":[keep]}),
+    );
+    assert_eq!(r["removedFiles"], 1);
+    assert!(keep.is_file() && outside.is_file() && t.cache.join("outbox/old.txt").is_file());
+    for args in [
+        json!({"availableMemoryMb":420}),
+        json!({"availableMemoryMb":550,"thermalState":"Critical"}),
+    ] {
+        assert_eq!(
+            t.ok("mobile_update_runtime_state", args)["modelAllowedByMemory"],
+            false
+        );
+    }
+    assert_eq!(t.inspect(text("测试"), "Mask")["lowMemoryDegraded"], true);
+    let r = t.ok(
+        "mobile_update_runtime_state",
+        json!({"availableMemoryMb":550,"lowPowerMode":true}),
+    );
+    assert_eq!(r["recommendedThreads"], 1);
+    assert_eq!(r["modelAllowedByMemory"], true);
+    for n in [20000, 20001] {
+        let r = t.inspect(text(&"字".repeat(n)), "Mask");
+        assert_eq!(r["modelSkippedDueToLength"], n > 20000);
+    }
+}
+
+#[test]
+fn require_alias_and_region_review() {
+    let t = Test::new();
+    for (input, first, code, next) in [
+        (
+            "星河能源有限公司（以下简称“星河”）通知星河办理。",
+            None,
+            "ERR_SHORT_ALIAS_UNCONFIRMED",
+            "星河",
+        ),
+        (
+            "江苏省发展和改革委员会位于江苏省。",
+            Some("江苏省"),
+            "ERR_RESIDUE_DETECTED",
+            "江苏省发展和改革委员会",
+        ),
+    ] {
+        let scan = t.inspect(text(input), "Mask");
+        let mut args = export_args(&scan["mask"]);
+        let toggle = |args: &mut Value, original: &str| {
+            let plan=t.ok("mask_plan_update",json!({"scanSessionId":args["quickSessionId"],"planVersion":args["planVersion"],"action":"toggle","original":original,"selected":true}));
+            args["planVersion"] = plan["planVersion"].clone();
+        };
+        if let Some(term) = first {
+            toggle(&mut args, term)
+        }
+        assert_eq!(
+            t.call("quick_export_masked", args.clone())["error"]["code"],
+            code
+        );
+        toggle(&mut args, next);
+        assert!(
+            !t.ok("quick_export_masked", args)["maskedText"]
+                .as_str()
+                .unwrap()
+                .contains(next)
+        );
+    }
+}
+
+#[test]
+fn mask_presentation_embedded_workbook_by_default() {
+    let t = Test::new();
+    let mut ppt = zip::ZipWriter::new_append(Cursor::new(
+        include_bytes!("../../../../fixtures/ooxml/synthetic.pptx").to_vec(),
+    ))
+    .unwrap();
+    let part = "ppt/embeddings/book.xlsx";
+    ppt.start_file(part, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    let xlsx = include_bytes!("../../../../fixtures/ooxml/synthetic.xlsx");
+    ppt.write_all(xlsx).unwrap();
+    let src = t.cache.join("inbox/demo.pptx");
+    fs::write(&src, ppt.finish().unwrap().into_inner()).unwrap();
+    let out = t.export(&t.inspect(file(&src), "Mask"));
+    let path = Path::new(out["exportedFiles"][0]["outputPath"].as_str().unwrap());
+    let mut zip = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    let mut body = Vec::new();
+    std::io::copy(&mut zip.by_name(part).unwrap(), &mut body).unwrap();
+    assert!(body != xlsx);
+}

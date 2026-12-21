@@ -266,6 +266,11 @@ impl AppState {
         let mut prefs = self.checked_prefs()?;
         f(&mut prefs);
         if let Some(mobile) = &self.mobile {
+            if !prefs.quick_settings.memory_only_mode {
+                let bytes = serde_json::to_vec(&prefs.quick_settings)
+                    .map_err(|_| CommandError::new(Code::Internal))?;
+                write_replace(&self.data_dir()?.join("mobile-settings.json"), &bytes)?;
+            }
             *lock(&mobile.settings) = prefs.quick_settings;
             return Ok(());
         }

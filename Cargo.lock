@@ -5331,6 +5331,8 @@ dependencies = [
 name = "veildraft-app"
 version = "1.0.1"
 dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.4.4",
  "physical-memory",
  "same-file",
  "serde",

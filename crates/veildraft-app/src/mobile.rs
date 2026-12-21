@@ -12,8 +12,22 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
+use veildraft_core::remember::with_credentials;
 use veildraft_core::{document, folder};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
+mod cleanup;
+mod device;
+mod packs;
+
+fn flag(v: &Value, name: &str, default: bool) -> Result<bool> {
+    v.get(name)
+        .map_or(Ok(default), |b| b.as_bool().ok_or_else(invalid))
+}
+impl From<veildraft_core::Error> for Failure {
+    fn from(e: veildraft_core::Error) -> Self {
+        Self::Shared(e.into())
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +43,16 @@ struct Request {
 #[serde(rename_all = "snake_case")]
 enum Command {
     MobileInit,
+    MobileUpdateRuntimeState,
+    MobileReleaseModel,
+    MobileCleanupTemp,
+    QuickClearAllBatches,
+    RulesQuickUpsert,
+    RulesGetGlobal,
+    PackInspectReadonly,
+    PackListReadonly,
+    PackImportReadonly,
+    PackDeleteReadonly,
     TaskPollProgress,
     QuickInspectInput,
     QuickGetContextSamples,
@@ -105,7 +129,8 @@ struct Session {
     cache: PathBuf,
     platform: String,
     progress: Arc<Mutex<Option<ProgressDto>>>,
-    low_memory: bool,
+    device: Arc<device::Device>,
+    pending: Mutex<Option<(String, veildraft_core::vault::InspectedPack)>>,
 }
 #[derive(Default)]
 pub struct Bus {
@@ -123,11 +148,24 @@ impl Bus {
         let mut id = json!("");
         let result = (|| {
             let mut value: Value = serde_json::from_slice(bytes).map_err(|_| protocol())?;
-            if let Some(Value::String(key)) = value.pointer_mut("/params/deviceMasterKeyHex") {
-                key.zeroize();
-            }
+            let secret = if value["params"].get("deviceMasterKeyHex").is_some() {
+                match value["params"]["deviceMasterKeyHex"].take() {
+                    Value::String(s) => Some(Zeroizing::new(s)),
+                    _ => return Err(invalid()),
+                }
+            } else {
+                None
+            };
             if value["id"].is_string() || value["id"].is_u64() {
                 id = value["id"].clone();
+            }
+            if value["params"]["targetKind"] == "ReadonlyPack"
+                && !matches!(
+                    value["cmd"].as_str(),
+                    Some("quick_preview_restore" | "quick_save_restored" | "quick_match_batches")
+                )
+            {
+                return Err(packs::readonly());
             }
             let r: Request = serde_json::from_value(value).map_err(|_| protocol())?;
             if r.v != 1 || (!r.id.is_u64() && r.id.as_str().is_none_or(str::is_empty)) {
@@ -139,9 +177,18 @@ impl Bus {
             }
             let _guard = lock(&self.serial);
             if matches!(r.cmd, Command::MobileInit) {
-                return self.init(v);
+                let key = secret
+                    .map(|s| {
+                        if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err(invalid());
+                        }
+                        Ok(Zeroizing::new(crate::dto::unhex::<32>(&s)?))
+                    })
+                    .transpose()?;
+                return self.init(v, key);
             }
-            self.session()?.dispatch(r.cmd, v)
+            let s = self.session()?;
+            with_credentials(s.device.clone(), || s.dispatch(r.cmd, v))
         })();
         match result {
             Ok(data) => {
@@ -163,7 +210,7 @@ impl Bus {
             .get()
             .is_some_and(|s| doc::task_cancel(&s.app, id)["cancelled"] == true)
     }
-    fn init(&self, v: Value) -> Result<Value> {
+    fn init(&self, v: Value, key: Option<device::Key>) -> Result<Value> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Init {
@@ -182,14 +229,24 @@ impl Bus {
         if data.starts_with(&cache) || cache.starts_with(&data) {
             return Err(invalid());
         }
+        let mut cleaned = json!(0);
+        let mut purged = 0;
         if let Some(s) = self.session.get() {
-            if s.app.data_dir()? != data || s.cache != cache || s.platform != init.platform {
+            if s.app.data_dir()? != data
+                || s.cache != cache
+                || s.platform != init.platform
+                || s.device.key != key
+            {
                 return Err(invalid());
             }
         } else {
             for sub in ["inbox", "outbox"] {
                 folder::subdir(&cache, Path::new(sub))?;
             }
+            let device = Arc::new(device::Device {
+                root: data.clone(),
+                key,
+            });
             let mut app = AppState::new(Boot {
                 self_check: veildraft_core::self_check(),
                 mode: StorageMode::Standard,
@@ -205,27 +262,87 @@ impl Bus {
                 .transpose()?;
             folder::subdir(&app.data_dir()?, Path::new("files"))?;
             settings::init_mobile(&mut app, model, memory, cache.join("outbox"))?;
-            self.session
-                .set(Session {
-                    app,
-                    cache,
-                    platform: init.platform,
-                    progress: Default::default(),
-                    low_memory: memory.is_some_and(|mb| mb < 550),
-                })
-                .map_err(|_| invalid())?;
+            let session = Session {
+                app,
+                cache,
+                device,
+                platform: init.platform,
+                progress: Default::default(),
+                pending: Default::default(),
+            };
+            with_credentials(session.device.clone(), || -> Result<()> {
+                let m = session.mobile();
+                if session.device.key.is_some() {
+                    let path = session.device.root.join("mobile-settings.json");
+                    let mut prefs = lock(&m.settings);
+                    if veildraft_core::storage::check_optional_file(&path)? {
+                        let mut saved: settings::Settings =
+                            serde_json::from_slice(&veildraft_core::storage::read_file(&path)?)
+                                .map_err(|_| invalid())?;
+                        if !settings::status(&session.app)["availableModes"]
+                            .as_array()
+                            .is_some_and(|a| a.contains(&json!(saved.recognition_mode)))
+                        {
+                            saved.recognition_mode = prefs.recognition_mode;
+                        }
+                        saved.person_hints =
+                            saved.recognition_mode != settings::RecognitionMode::RuleOnly;
+                        *prefs = saved;
+                    }
+                    prefs.memory_only_mode = false;
+                    drop(prefs);
+                    crate::project::read_global_rules(&session.app)?;
+                    purged = lock(&session.app.quick).purge(&session.app)?;
+                }
+                cleaned = session.cleanup(&json!({}))?["removedFiles"].take();
+                Ok(())
+            })?;
+            self.session.set(session).map_err(|_| invalid())?;
         }
         let s = self.session()?;
         Ok(
             json!({"initialized":true,"selfCheckPassed":true,"brandName":"素稿 · VeilDraft",
             "appIdentifier":format!("org.veildraft.{}",s.platform),"offlineOnly":true,
             "nerEngine":settings::status(&s.app),"quickSettings":s.app.checked_prefs()?.quick_settings,
-            "globalRulesEncrypted":false,"readonlyPackCount":0,"purgedExpiredCount":0,"cleanedTempFiles":0}),
+            "globalRulesEncrypted":s.device.root.join("global-rules.age").is_file(),"readonlyPackCount":s.ids()?.len(),"purgedExpiredCount":purged,"cleanedTempFiles":cleaned}),
         )
     }
 }
 
 impl Session {
+    fn mobile(&self) -> &settings::Mobile {
+        self.app
+            .mobile
+            .as_ref()
+            .expect("initialized mobile session")
+    }
+    fn release(&self) -> bool {
+        let mut slot = lock(&self.app.ner_status);
+        let released = matches!(*slot, settings::Ner::Ready(..) | settings::Ner::Loading(..));
+        *slot = settings::Ner::Disabled;
+        released
+    }
+    fn runtime(&self, v: &Value) -> Result<Value> {
+        let mb: Option<u64> = parse(v["availableMemoryMb"].clone())?;
+        let heat = v
+            .get("thermalState")
+            .map_or(Some("Nominal"), Value::as_str)
+            .ok_or_else(invalid)?;
+        if !matches!(heat, "Nominal" | "Fair" | "Serious" | "Critical") {
+            return Err(invalid());
+        }
+        let low = mb.is_some_and(|n| n < 550) || heat == "Critical";
+        let one = flag(v, "lowPowerMode", false)? || heat != "Nominal";
+        let mut rt = lock(&self.mobile().runtime);
+        let unload = low || rt.single_thread != one;
+        rt.low = low;
+        rt.single_thread = one;
+        drop(rt);
+        let released = unload && self.release();
+        Ok(
+            json!({"recommendedThreads":if one{1}else{2},"modelAllowedByMemory":!low,"unloadedModel":released,"nerEngine":settings::status(&self.app)}),
+        )
+    }
     fn check_file(&self, path: &Path) -> Result<()> {
         let data_files = self.app.data_dir()?.join("files");
         if !(path.parent() == Some(&data_files)
@@ -269,28 +386,54 @@ impl Session {
         let ch: Channel<ProgressDto> = Arc::new(move |dto| *lock(&progress) = Some(dto));
         if matches!(
             cmd,
-            QuickInspectInput | QuickPreviewRestore | QuickExportMasked
+            QuickInspectInput | QuickPreviewRestore | QuickExportMasked | PackInspectReadonly
         ) {
             task_id(&v)?;
             lock(&self.progress).take();
         }
         match cmd {
             MobileInit | TaskPollProgress => Err(protocol()),
+            MobileUpdateRuntimeState => self.runtime(&v),
+            MobileReleaseModel => {
+                if !matches!(
+                    v["reason"].as_str(),
+                    Some("Background" | "IdleTimeout" | "MemoryWarning")
+                ) {
+                    return Err(invalid());
+                }
+                Ok(json!({"released":self.release(),"nerEngine":settings::status(s)}))
+            }
+            MobileCleanupTemp => self.cleanup(&v),
+            QuickClearAllBatches => self.clear(v),
+            RulesGetGlobal => Ok(json!(crate::project::read_global_rules(s)?)),
+            RulesQuickUpsert => Ok(settings::upsert(s, parse(v)?)?),
+            PackInspectReadonly => self.inspect_pack(v, &ch),
+            PackListReadonly => self.list_packs(),
+            PackImportReadonly => self.import_pack(&v),
+            PackDeleteReadonly => self.delete_pack(v["projectId"].as_str().ok_or_else(invalid)?),
             AppReadNotices => Ok(
                 json!({"licenseName":"Apache-2.0","noticesText":include_str!("../../../THIRD_PARTY_NOTICES")}),
             ),
             AppGetNerStatus => Ok(settings::status(s)),
             QuickInspectInput => {
-                let count = v["source"]["text"]
-                    .as_str()
-                    .map_or(0, |t| t.chars().count());
+                let source = v["source"].clone();
+                let allow_large = flag(&v, "allowLargeTextModel", false)?;
+                let skip = !allow_large
+                    && source["text"]
+                        .as_str()
+                        .is_some_and(|t| t.chars().count() > 20000);
+                lock(&self.mobile().runtime).allow_large = allow_large;
+                lock(&self.mobile().runtime).skip_text = skip;
                 let mut out = quick::inspect(s, parse(v)?, Some(&ch))?;
-                out["lowMemoryDegraded"] = json!(self.low_memory);
-                out["modelSkippedDueToLength"] = json!(false);
-                out["textCharCount"] = json!(count);
-                out["exceedsMobileModelLengthLimit"] = json!(count > 20000);
+                if out["modelSkippedDueToLength"] == true {
+                    out["nerEngine"]["activeMode"] = json!("ruleOnly");
+                    out["nerEngine"]["state"] = json!("RuleOnlyDegraded");
+                    out["nerEngine"]["engineLabel"] = json!("纯规则");
+                }
+                out["lowMemoryDegraded"] = json!(lock(&self.mobile().runtime).low);
                 if let Some(m) = out.get_mut("restore") {
                     adapt_matches(m);
+                    self.add_packs(m, source)?;
                 }
                 Ok(out)
             }
@@ -310,13 +453,17 @@ impl Session {
                 } else {
                     v["outputDir"] = self.output(task_id(&v)?)?;
                 }
+                let notice = flag(&v, "prependAiNotice", true)?;
                 let mut out = quick::export(s, parse(v)?, None, Some(&ch))?;
                 if let Some(text) = out["maskedText"].as_str() {
-                    out["maskedTextForAi"] = json!(document::for_ai(text, true));
+                    out["maskedTextForAi"] = json!(document::for_ai(text, notice));
                 }
                 Ok(out)
             }
             QuickPreviewRestore => {
+                if v["targetKind"] == "ReadonlyPack" {
+                    return self.preview_pack(&v, &ch);
+                }
                 if v["targetKind"] != "QuickBatch" {
                     return Err(invalid());
                 }
@@ -336,8 +483,13 @@ impl Session {
                 Ok(out)
             }
             QuickMatchBatches => {
+                let include = flag(&v, "includeReadonlyPacks", true)?;
+                let source = v["source"].clone();
                 let mut out = quick::match_batches(s, parse(v)?)?;
                 adapt_matches(&mut out);
+                if include {
+                    self.add_packs(&mut out, source)?
+                }
                 Ok(out)
             }
             TextFormatForAi => {
@@ -348,7 +500,7 @@ impl Session {
             QuickListBatches => Ok(quick::list(s)?),
             QuickDeleteBatch => {
                 let id = v["batchId"].as_str().ok_or_else(invalid)?;
-                if !lock(&s.quick).memory.contains_key(id) {
+                if self.device.key.is_none() && !lock(&s.quick).memory.contains_key(id) {
                     return Err(CommandError::new(Code::QuickMissing).into());
                 }
                 Ok(quick::delete(s, id)?)
@@ -361,16 +513,23 @@ impl Session {
                 Ok(quick::export_key(s, parse(v)?)?)
             }
             QuickImportKeyFile => {
-                if v["persistToDisk"] == true {
+                let persist = flag(
+                    &v,
+                    "persistToDisk",
+                    self.device.key.is_some()
+                        && s.checked_prefs()?.quick_settings.retention
+                            != veildraft_core::quick::Retention::OnExit,
+                )?;
+                if persist && self.device.key.is_none() {
                     return Err(invalid());
                 }
                 self.check_file(Path::new(v["path"].as_str().ok_or_else(invalid)?))?;
-                Ok(quick::import_key(s, parse(v)?)?)
+                Ok(quick::import_with_policy(s, parse(v)?, persist)?)
             }
             AppGetSettings => {
                 let mut out = settings::get(s)?;
                 out["nerEngine"] = settings::status(s);
-                out["readonlyPackCount"] = json!(0);
+                out["readonlyPackCount"] = json!(self.ids()?.len());
                 Ok(out)
             }
             AppUpdateSettings => {

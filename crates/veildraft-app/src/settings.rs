@@ -27,7 +27,15 @@ pub enum RecognitionMode {
 }
 use RecognitionMode::*;
 
+#[derive(Default)]
+pub(crate) struct Runtime {
+    pub low: bool,
+    pub allow_large: bool,
+    pub skip_text: bool,
+    pub single_thread: bool,
+}
 pub(crate) struct Mobile {
+    pub runtime: std::sync::Mutex<Runtime>,
     pub outbox: PathBuf,
     pub settings: std::sync::Mutex<Settings>,
     inventory: Inventory,
@@ -76,9 +84,7 @@ pub(crate) fn init_mobile(
         memory: None,
         modes: vec![RuleOnly],
     };
-    if let Some(dir) = dir
-        && available.is_none_or(|mb| mb >= 550)
-    {
+    if let Some(dir) = dir {
         inv.dir = if dir.ends_with("base-int8") {
             dir.parent()
                 .ok_or_else(|| CommandError::new(Code::InvalidInput))?
@@ -90,13 +96,17 @@ pub(crate) fn init_mobile(
             inv.modes.push(LocalLite);
         }
     }
-    start(state, inv.resolve(LocalLite), &inv);
+
     let mut settings = Settings {
         memory_only_mode: true,
         ..Default::default()
     };
     settings.set_mode(inv.resolve(LocalLite));
     state.mobile = Some(Mobile {
+        runtime: std::sync::Mutex::new(Runtime {
+            low: available.is_some_and(|n| n < 550),
+            ..Default::default()
+        }),
         outbox,
         settings: std::sync::Mutex::new(settings),
         inventory: inv,
@@ -205,6 +215,10 @@ pub enum Ner {
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn configure(state: &AppState, mode: RecognitionMode) {
+    if state.mobile.as_ref().is_some_and(|m| lock(&m.runtime).low) {
+        *lock(&state.ner_status) = Ner::Disabled;
+        return;
+    }
     start(state, mode, inventory(state));
 }
 fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
@@ -224,9 +238,13 @@ fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
     let ticket = Arc::new(Instant::now());
     *lock(&slot) = Ner::Loading(mode, ticket.clone());
     let dir = inventory.dir.clone();
+    let limit = state
+        .mobile
+        .as_ref()
+        .map_or(4, |m| if lock(&m.runtime).single_thread { 1 } else { 2 });
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| {
-            veildraft_ner::LocalModel::load_until(&dir, variant, &|| {
+            veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &|| {
                 ticket.elapsed() < TIMEOUT
                     && matches!(&*lock(&slot),Ner::Loading(_,t) if Arc::ptr_eq(t,&ticket))
             })

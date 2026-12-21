@@ -175,18 +175,37 @@ pub fn install_credential_store(store: &'static dyn CredentialStore) -> Result<(
     STORE.set(store).map_err(|_| Error::Credentials)
 }
 
+use std::sync::Arc;
+thread_local! {
+    static SCOPED: std::cell::RefCell<Option<Arc<dyn CredentialStore>>> = const {std::cell::RefCell::new(None)};
+}
+/// Scope native credentials to one synchronous command, including on desktop
+/// bridge tests. Never replace the platform store of another thread.
+pub fn with_credentials<T>(store: Arc<dyn CredentialStore>, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Arc<dyn CredentialStore>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SCOPED.replace(self.0.take());
+        }
+    }
+    let _guard = Reset(SCOPED.replace(Some(store)));
+    f()
+}
 pub(crate) mod system {
     use super::*;
-    fn store() -> &'static dyn CredentialStore {
-        *STORE.get_or_init(|| &Platform)
+    fn using<T>(f: impl FnOnce(&dyn CredentialStore) -> T) -> T {
+        let active = SCOPED.with_borrow(Clone::clone);
+        f(active
+            .as_deref()
+            .unwrap_or_else(|| *STORE.get_or_init(|| &Platform)))
     }
     pub fn save(scope: Scope, dir: &Path, account: &str, bytes: &[u8]) -> Result<()> {
-        store().save(scope, dir, account, bytes)
+        using(|s| s.save(scope, dir, account, bytes))
     }
     pub fn load(scope: Scope, dir: &Path, account: &str) -> Result<Zeroizing<Vec<u8>>> {
-        store().load(scope, dir, account)
+        using(|s| s.load(scope, dir, account))
     }
     pub fn forget(scope: Scope, dir: &Path, account: &str) -> Result<()> {
-        store().forget(scope, dir, account)
+        using(|s| s.forget(scope, dir, account))
     }
 }

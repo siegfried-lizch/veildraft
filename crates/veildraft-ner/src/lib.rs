@@ -156,22 +156,30 @@ impl LocalModel {
         if IN_USE.swap(true, Ordering::Acquire) {
             return Err(Error::Invalid);
         }
-        Self::open(directory, variant, Permit)
+        Self::open(directory, variant, Permit, 4)
     }
     pub fn load_until(
         directory: &Path,
         variant: Variant,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        Self::load_limited(directory, variant, 4, current)
+    }
+    pub fn load_limited(
+        directory: &Path,
+        variant: Variant,
+        limit: usize,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         while current() {
             if !IN_USE.swap(true, Ordering::Acquire) {
-                return Self::open(directory, variant, Permit);
+                return Self::open(directory, variant, Permit, limit);
             }
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
         Err(Error::Invalid)
     }
-    fn open(directory: &Path, variant: Variant, permit: Permit) -> Result<Self> {
+    fn open(directory: &Path, variant: Variant, permit: Permit, limit: usize) -> Result<Self> {
         let dir = directory.canonicalize().map_err(|_| Error::Invalid)?;
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         checked(&dir, LIB, false)?;
@@ -216,7 +224,7 @@ impl LocalModel {
             4
         };
         let session = Session::builder()
-            .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, max_threads)))
+            .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, limit.clamp(1, max_threads))))
             .and_then(|b| b.with_inter_threads(1))
             .and_then(|b| b.with_intra_op_spinning(false))
             .and_then(|b| b.with_inter_op_spinning(false))

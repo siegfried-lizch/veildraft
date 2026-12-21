@@ -507,6 +507,45 @@ impl MaskPlan {
         }
         Ok(())
     }
+    /// A mobile export has no separate desktop review toolbar. Require
+    /// an explicit choice for short aliases and overlapping public names.
+    pub fn check_mobile_review(&self, options: &Options) -> Result<()> {
+        let enabled = |word: &str, included: &BTreeSet<String>| {
+            self.choices
+                .get(&normalized(word))
+                .copied()
+                .unwrap_or_else(|| {
+                    !options.excluded_originals.contains(word)
+                        && (self.selected(word) || included.contains(word))
+                })
+        };
+        let mut regions = BTreeSet::new();
+        let mut public = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for o in &self.occurrences {
+            if !seen.insert((&o.word, o.source)) {
+                continue;
+            }
+            if let Some((_, a)) = self.find(&o.word)
+                && !a.confirmed
+                && a.form == Form::Short
+                && a.original.chars().count() <= 2
+                && !self.choices.contains_key(&normalized(&o.word))
+            {
+                return Err(Error::Review);
+            }
+            if o.source == "region" && enabled(&o.word, &options.included_regions) {
+                regions.insert(normalized(&o.word));
+            }
+            if o.source == "public" && !enabled(&o.word, &options.included_public) {
+                public.insert(normalized(&o.word));
+            }
+        }
+        if public.iter().any(|p| regions.iter().any(|r| p.contains(r))) {
+            return Err(Error::Residue);
+        }
+        Ok(())
+    }
     pub fn preview(
         &self,
         base: &Project,

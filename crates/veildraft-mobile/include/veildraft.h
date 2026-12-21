@@ -9,7 +9,9 @@ extern "C" {
  *   "platform":"ios", "dataDir":"...", "cacheDir":"...", "nerAssetDir":null } }
  * Use existing, separate, canonical private directories. Stage one file
  * under cacheDir/inbox. Results echo v and id with {ok,data} or {ok,error}.
- * Mappings are session-only. Free each result once. */
+ * Without deviceMasterKeyHex, mappings are session-only. For persistence
+ * pass 32 random bytes as 64 hex digits from private device storage.
+ * Erase the caller-owned request after return. Free each result once. */
 char *vd_call(const char *json);
 /* Concurrent. 1 signalled, 0 no running task, -1 null or invalid UTF-8. */
 int32_t vd_cancel(const char *task_id);

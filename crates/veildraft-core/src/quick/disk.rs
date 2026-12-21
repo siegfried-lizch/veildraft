@@ -246,3 +246,33 @@ pub fn purge(data: &Path, at: u64, policy: Retention, exit: bool) -> Result<usiz
     }
     Ok(n)
 }
+
+fn pack_path(root: &Path, id: &str) -> Result<PathBuf> {
+    storage::check_directory(root)?;
+    if !valid_id(id) {
+        return Err(Error::Invalid);
+    }
+    Ok(root.join(format!("{id}.age")))
+}
+
+/// Re-encrypt a validated handover without creating a writable vault.
+pub fn save_readonly(root: &Path, pack: &vault::InspectedPack, replace: bool) -> Result<()> {
+    let (_, project) = pack.decode()?;
+    let path = pack_path(root, &hex(project.id()))?;
+    let exists = storage::check_optional_file(&path)?;
+    let identity = key(Scope::Rules, root, "readonly-packs", !exists)?;
+    if exists {
+        open(&identity, &path)?;
+    }
+    storage::atomic_write(&path, &seal(&identity, &pack.0)?, replace)?;
+    Ok(())
+}
+pub fn load_readonly(root: &Path, id: &str) -> Result<(vault::ProjectHandoverPackage, Project)> {
+    let path = pack_path(root, id)?;
+    let identity = key(Scope::Rules, root, "readonly-packs", false)?;
+    let decoded = vault::InspectedPack(open(&identity, &path)?).decode()?;
+    if hex(decoded.1.id()) != id {
+        return Err(Error::Invalid);
+    }
+    Ok(decoded)
+}

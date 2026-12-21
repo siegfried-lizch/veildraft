@@ -19,7 +19,8 @@ pub unsafe extern "C" fn vd_call(json: *const c_char) -> *mut c_char {
             // SAFETY: valid until this synchronous call returns.
             unsafe { CStr::from_ptr(json) }.to_bytes()
         };
-        BUS.call(bytes).to_string()
+        let request = zeroize::Zeroizing::new(bytes.to_vec());
+        BUS.call(&request).to_string()
     })
     .ok()
     .and_then(|s| CString::new(s).ok());

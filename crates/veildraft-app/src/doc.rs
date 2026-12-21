@@ -733,6 +733,23 @@ fn review_batch(
 ) -> CmdResult<Vec<Vec<ReviewHint>>> {
     use crate::settings::Ner;
     use std::sync::Arc;
+    if let Some(m) = &state.mobile {
+        let runtime = lock(&m.runtime);
+        if runtime.low
+            || runtime.skip_text
+            || (!runtime.allow_large
+                && parts.iter().map(|(t, _)| t.chars().count()).sum::<usize>() > 20000)
+        {
+            return Ok(vec![]);
+        }
+        drop(runtime);
+        if matches!(*lock(&state.ner_status), Ner::Disabled) {
+            crate::settings::configure(
+                state,
+                state.checked_prefs()?.quick_settings.recognition_mode,
+            );
+        }
+    }
     while crate::settings::loading(state) {
         progress.check()?;
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -1598,6 +1615,13 @@ struct Prepared<'a> {
 }
 
 fn prepare<'a>(scan: &'a Scan, policies: &[FileMaskPolicyDto]) -> CmdResult<Prepared<'a>> {
+    prepare_with_defaults(scan, policies, false)
+}
+fn prepare_with_defaults<'a>(
+    scan: &'a Scan,
+    policies: &[FileMaskPolicyDto],
+    mask_workbooks: bool,
+) -> CmdResult<Prepared<'a>> {
     let mut out = Prepared {
         files: vec![],
         policies: vec![],
@@ -1611,6 +1635,9 @@ fn prepare<'a>(scan: &'a Scan, policies: &[FileMaskPolicyDto]) -> CmdResult<Prep
             p.columns.clone_from(&f.default_columns);
         }
         if !exclude {
+            if mask_workbooks && f.workbooks && p.workbooks.is_none() && !p.strip_ole {
+                p.workbooks = Some(document::WorkbookPolicy::Mask);
+            }
             if f.workbooks && p.workbooks.is_none() {
                 return Err(CommandError::new(Code::EmbeddedOleBlocked));
             }

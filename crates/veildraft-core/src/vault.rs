@@ -276,7 +276,7 @@ fn project_hex(id: Id) -> String {
     id.iter().map(|v| format!("{v:02x}")).collect()
 }
 /// 预检期间只留可清零的 JSON 缓冲，提交时重新验证。
-pub struct InspectedPack(Zeroizing<Vec<u8>>);
+pub struct InspectedPack(pub(crate) Zeroizing<Vec<u8>>);
 impl InspectedPack {
     pub fn session_id() -> Result<String> {
         Ok(project_hex(crate::model::random_id()?))

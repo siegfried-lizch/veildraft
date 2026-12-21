@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 physical-memory = { version = "1.0.1", path = "../../support/physical-memory" }
 zeroize = "1"
+chacha20poly1305 = {version="0.11",default-features=false,features=["alloc"]}
+getrandom = "0.4"
 veildraft-core.workspace = true
 veildraft-ner = {path = "../veildraft-ner", version = "1.0.1"}
 serde = { version = "1", features = ["derive"] }
