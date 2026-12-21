@@ -1,0 +1,658 @@
+[
+  {
+    "file": "E01.xlsx",
+    "client": "WPS 表格",
+    "features": [
+      "另存移除打印二进制",
+      "SUM 公式"
+    ],
+    "sha256": "8db30ebf4b4bdd6b189fada23de5a9f02fba103aecaaab9e4e4228c4be77dfed",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71136",
+      "42196"
+    ]
+  },
+  {
+    "file": "K01.docx",
+    "client": "WPS 文字",
+    "features": [
+      "元角复合金额"
+    ],
+    "sha256": "088964963d9a3e383b350522353099b72ee0852488c7bce1924a6d8d10f89a66",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "10元5角"
+    ]
+  },
+  {
+    "file": "K02.docx",
+    "client": "WPS 文字",
+    "features": [
+      "表格软回车"
+    ],
+    "sha256": "c9320fc5f37a9ebb9925a8e104f76f7e337978d633d83a146844811a90d5594f",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "12345.67元",
+      "苏州云帆"
+    ]
+  },
+  {
+    "file": "K13.docx",
+    "client": "WPS 文字",
+    "features": [
+      "INCLUDEPICTURE 域"
+    ],
+    "sha256": "848fe683949c38f878bb828352c05a6f169e2410fdd39219f97e93a935cbd0aa",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "P20.pdf",
+    "client": "Word 导出 PDF",
+    "features": [
+      "插图与项目符号"
+    ],
+    "sha256": "463e9247a52775809acc5c12780fd978fcb344d84e11d4b289d913f964b73ba3",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "P21.pdf",
+    "client": "Word 导出 PDF",
+    "features": [
+      "插图与机构列表"
+    ],
+    "sha256": "cd61f80988980db9e0ba6cfa11e57abf143610bdb1bc2ee0417c42d28836aede",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W01.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "页眉机构"
+    ],
+    "sha256": "003b426ad5b9e49a92da0b8e64f600554a5bcae1ee2598cbd253a178df6d940e",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W02.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "表格软回车"
+    ],
+    "sha256": "8c493e954408cb72690a1c486bc20223e419eaf06d75a568900ab2c2e2fdf0d8",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "12345.67元",
+      "苏州云帆"
+    ]
+  },
+  {
+    "file": "W03.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "书签名称"
+    ],
+    "sha256": "2ac079da25ea46e804bac18215abe2c495d63cf4f602aead2681a24a7fe1aa44",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ],
+    "remove": [
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W04.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "文本框"
+    ],
+    "sha256": "f918329bda6fd9cdf19489038bb5d6af74d9973fbe03f27952eb909aa88690b0",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W05.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "页眉 Logo"
+    ],
+    "sha256": "90015c89925c6a60c1876fafcd8f4e251dc07804059266dcb38fe6454a55fc5b",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W06.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "图片替代文字"
+    ],
+    "sha256": "197603c6bdc60dd09952c440c1a58c6a8c20336973f3c6648e6714411a48443c",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ],
+    "remove": [
+      "苏州云帆示例贸易有限公司"
+    ],
+    "keep_images": true
+  },
+  {
+    "file": "W07.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "复合金额"
+    ],
+    "sha256": "e0720d8a9550789e5c2a5342bc8340d4795d591ae60d497cd4cb761b4971dbc0",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "3亿2000万元",
+      "10元5角"
+    ]
+  },
+  {
+    "file": "W08.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "同简称双全称"
+    ],
+    "sha256": "f8d757d6235d57c0a0c6239df3ef53b30454a772d0072274ece3eb6fedd6d606",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州星屿零号置业发展有限公司"
+    ]
+  },
+  {
+    "file": "W09.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "批注与增删修订"
+    ],
+    "sha256": "63554c31ec60699da028f08c2b8976f20574c62f7ce66d1a5c19d82d8d56ccaa",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W10.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "内容控件标题"
+    ],
+    "sha256": "e514f50874b2977237c16194534bac5a24cad742739d31f74f3ee11094cc1a59",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ],
+    "remove": [
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W11.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "customXml"
+    ],
+    "sha256": "d6ab5311aefd7fbb6e4d071e7911025a99ee768663c1fe5b5f540ccdd9eeefcd",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ],
+    "remove": [
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W12.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "目录与页码域"
+    ],
+    "sha256": "f4bc4609d83009a223123c26c9232753f1b403faeea00c3f697accc9dd2c62a0",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W13.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "图片域另存静态结果"
+    ],
+    "sha256": "89dd3b613cc84409ba042b9f9d492f9dd0aa90ff12eb5f9e7071ec36e6da5532",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W14.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "嵌入 Excel 表格"
+    ],
+    "sha256": "ee230f944491e7397eee9e7fb7847ac5b51d33ca0463e2a6c06481036649c8d0",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "71138",
+      "42198"
+    ]
+  },
+  {
+    "file": "W15.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "折线图与内嵌底表"
+    ],
+    "sha256": "cfb7dfe21c43479faf79ae4a7d33cc2c19d3acc271ce011f87485aa50a6f64c1",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "71138",
+      "42198"
+    ]
+  },
+  {
+    "file": "W16.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "柱状图与内嵌底表"
+    ],
+    "sha256": "0d97f55e4b52acf9ee63dcbbcf635d8f1bb642a516c66e957da924ac06db5fd5",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "71138",
+      "42198"
+    ]
+  },
+  {
+    "file": "W17.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "SmartArt 流程图"
+    ],
+    "sha256": "93c86fc7281ba1b70b183448578ac6d9ef63f9ad9dd44e0bdd1a285c3a0decdc",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W18.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "艺术效果 hdphoto"
+    ],
+    "sha256": "0f406e6f4424180e35ba7dd1361667ddbf83ac62d02f430b0e1f7b0b48adf71a",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W19.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "相对路径模板"
+    ],
+    "sha256": "d9a546d29fd76af96034d24a31fdc112744bee5f5f37f5db0c7ea7d63f84e05c",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W20.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "插图与项目符号"
+    ],
+    "sha256": "7cdb2ad547ebca0d428da90f1a20f422e7ab2ae7556527502ba2b2bb9ae935bf",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W21.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "插图与机构列表"
+    ],
+    "sha256": "09f6fd733951377d211e02d09c7269b8f16674f290fcda0a249f8f4e85c5fedb",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W22.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "括号负数"
+    ],
+    "sha256": "8f96778f14e7bebcdb19fcd681587b67fe80bb6d7de0eb43d1fb1672583076f3",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "(-100.00)元"
+    ]
+  },
+  {
+    "file": "W23.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "简称定义含下同"
+    ],
+    "sha256": "1f9e408d526d152dea10bc76072f418f20b10397a01a907ed8a2c8607f190c39",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司",
+      "云帆贸易",
+      "苏州合成纸舟贸易有限公司",
+      "纸舟贸易"
+    ]
+  },
+  {
+    "file": "W24.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "主题图片填充"
+    ],
+    "sha256": "87807f9f661436fbbbd730a00b6fb00509aa36b50bf89017375439958cf72175",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业"
+    ]
+  },
+  {
+    "file": "W25.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "取消误抓并补正确全称"
+    ],
+    "sha256": "424704324e649a7a70428e697896d3f700a0f1b440e161b1ec43d9ffef99a29b",
+    "terms": [
+      "苏州相城星屿零号资本投资有限公司",
+      "星屿资本"
+    ],
+    "correct_company": [
+      "预祝苏州相城星屿零号资本投资有限公司",
+      "苏州相城星屿零号资本投资有限公司"
+    ]
+  },
+  {
+    "file": "W26.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "正文软回车"
+    ],
+    "sha256": "14d5a8a1eeb6f735efc148c96fffc40b5ca885fe162adcb1bb2dd5d97d998780",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿零号置业"
+    ]
+  },
+  {
+    "file": "W27.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "自定义模板"
+    ],
+    "sha256": "35ba7d7e95a6ac3a6da87f4b78bdb93041ad41c3d400bb18b7a0700b423831be",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "W28.docx",
+    "client": "Microsoft Word",
+    "features": [
+      "SmartArt 节点机构"
+    ],
+    "sha256": "acdb544720a7812fdaee1aea8098d9444d4eaf387e37896b2b6a5f3fd4d5ad45",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "星屿置业",
+      "苏州云帆示例贸易有限公司"
+    ]
+  },
+  {
+    "file": "X01.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "横向打印区域",
+      "SUM 公式"
+    ],
+    "sha256": "b24c14978356afd9e691057d69ec2baf77bb9f281bf10a6cd0ceb10a266a0495",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71136",
+      "42196"
+    ]
+  },
+  {
+    "file": "X02.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "科学计数法",
+      "SUM 公式"
+    ],
+    "sha256": "772ebd0bbf7ba009575938c1f2ac8d257df74029e854ee91feac8b5de276c4fb",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "120000000000",
+      "-1.42E-14"
+    ]
+  },
+  {
+    "file": "X03.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "ADDED 字符串公式",
+      "SUM 公式"
+    ],
+    "sha256": "5dcf45307ed71068674136729cb733131ce33e8fec89f06e1cc446870b211ddf",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71138",
+      "42198"
+    ]
+  },
+  {
+    "file": "X04.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "嵌套平均值公式",
+      "SUM 公式"
+    ],
+    "sha256": "908dba216aa1938420830e228cc67638c16ffd88bc8cceae1223dfb1e177f560",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71139",
+      "42199"
+    ]
+  },
+  {
+    "file": "X05.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "隐藏数据行",
+      "SUM 公式"
+    ],
+    "sha256": "3f84daa3fd4dd4b367ac6729da7457aa577835d1046a3abb074b07456232ed2e",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71140",
+      "42200"
+    ]
+  },
+  {
+    "file": "X06.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "打印页眉",
+      "SUM 公式"
+    ],
+    "sha256": "7e8a298afc938268eef1232e642dd02f3be4b1b53fb6317d4eb116af351b5923",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71141",
+      "42201"
+    ]
+  },
+  {
+    "file": "X07.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "会计负数",
+      "SUM 公式"
+    ],
+    "sha256": "4ddaaa4016fb73ef73d9b911f4f0fe04405c0a4e0f733ce56e0793593eda3b5b",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71142",
+      "-42202"
+    ]
+  },
+  {
+    "file": "X08.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "亿万复合金额",
+      "SUM 公式"
+    ],
+    "sha256": "10d04820addfce36e9845be768b442696772a27f01cc86245d1cb41f118ebb3b",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71143",
+      "42203",
+      "3亿2000万元"
+    ]
+  },
+  {
+    "file": "X09.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "元角复合金额",
+      "SUM 公式"
+    ],
+    "sha256": "7c2722dab07c2d208dd505c7e51eea13d119f6d130a0d7cc6c323affc1bd108c",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71144",
+      "42204",
+      "10元5角"
+    ]
+  },
+  {
+    "file": "X10.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "括号负数文本",
+      "SUM 公式"
+    ],
+    "sha256": "9abdd71a084407d6d6c15b5c68b38b9ffd7ada5e255c00398007900d63e30983",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71145",
+      "42205",
+      "(-100.00)元"
+    ]
+  },
+  {
+    "file": "X11.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "除法容错公式",
+      "SUM 公式"
+    ],
+    "sha256": "6dde0b62c4c4bb259ed29a95614b0866a27bc329be53bd3d2dd296b68f712091",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71146",
+      "42206"
+    ]
+  },
+  {
+    "file": "X12.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "极差计算",
+      "SUM 公式"
+    ],
+    "sha256": "7514885b858b14a52deaef29879b25c2282615b517fe4b259b7fc404d956f446",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71147",
+      "42207"
+    ]
+  },
+  {
+    "file": "X13.xlsx",
+    "client": "Microsoft Excel",
+    "features": [
+      "打印设置二进制",
+      "SUM 公式"
+    ],
+    "sha256": "2f325691f6f8f2f94e342530527dcc948ce46f5668877226ebd65892c2acede7",
+    "terms": [
+      "苏州市星屿零号置业发展有限公司",
+      "苏州云帆示例贸易有限公司",
+      "71136",
+      "42196"
+    ]
+  }
+]

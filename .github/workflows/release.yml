@@ -1,0 +1,218 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已通过桌面检查的版本标签
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  PYTHONUTF8: '1'
+  TAURI_CLI_NO_VERSION_CHECK: 'true'
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+      tag_oid: ${{ steps.check.outputs.tag_oid }}
+    steps:
+      - name: 检查标签格式
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        name: 核对注释标签、源码版本和同一提交的桌面检查
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref="refs/tags/$TAG"
+          test "$(git cat-file -t "$ref")" = tag
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse "$ref^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$GITHUB_SHA"
+          fi
+          git merge-base --is-ancestor "$commit" origin/main
+          test "$TAG" = "v$(jq -r .version apps/desktop/package.json)"
+          test "$TAG" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs?branch=main&event=push&head_sha=$commit&status=success" \
+            --jq '.total_count' | grep -Eq '^[1-9][0-9]*$'
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag_oid=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
+      - name: 核查公开源码、完整历史和标签
+        run: |
+          python3 scripts/test_oss_audit.py
+          python3 scripts/oss-audit.py
+
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      VEILDRAFT_NER_DIR: ${{ github.workspace }}/target/release-ner
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: 准备锁定依赖和双模型，核验运行库与上游声明
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          cargo fetch --locked
+          npm --prefix apps/desktop ci --ignore-scripts --no-audit --no-fund
+          python scripts/release_assets.py ${{ runner.os }} fetch target/release-ner
+
+      - name: Windows x64 原生构建与 15 文件校验
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'X64') { throw "需要 x64 主机" }
+          python scripts/prepare-pdfium.py win
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix apps/desktop run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked --offline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/package-windows.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $file = "VeilDraft-$($env:TAG.Substring(1))-Windows-x64-portable.zip"
+          Rename-Item target/artifacts/VeilDraft-Windows-x64-portable.zip $file
+          python scripts/release_assets.py Windows verify "target/artifacts/$file"
+      - name: Windows 独立目录启动、主窗口、数据目录和随包 PDFium 自检
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          Expand-Archive "target/artifacts/VeilDraft-$($env:TAG.Substring(1))-Windows-x64-portable.zip" $dir
+          $exe = Join-Path $dir VeilDraft.exe
+          $v = (Get-Item $exe).VersionInfo
+          if ("$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)" -ne "$($env:TAG.Substring(1)).0") {
+            throw "PE 版本错误"
+          }
+          Remove-Item Env:VEILDRAFT_NER_DIR
+          $app = Start-Process $exe -WorkingDirectory $dir -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "程序提前退出" }
+              if ((Get-Date) -gt $deadline) { throw "窗口或数据目录未就绪" }
+            } until ($app.MainWindowHandle -ne 0 -and $app.Responding -and $app.MainWindowTitle -eq '素稿 · VeilDraft' -and (Test-Path "$dir/data" -PathType Container))
+            Write-Host "VeilDraft.exe 主窗口已响应，同级 data 目录已创建"
+          } finally {
+            if (!$app.HasExited) {
+              $app.CloseMainWindow() | Out-Null
+              if (!$app.WaitForExit(10000)) { $app.Kill() }
+            }
+          }
+          $env:VEILDRAFT_TEST_PDFIUM = Join-Path $dir pdfium.dll
+          cargo test --offline --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+
+      - name: macOS arm64 临时签名、版本、双模型与 PDFium 自检
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          bash scripts/package-macos.sh
+          app=target/release/bundle/macos/VeilDraft.app
+          test "$(lipo -archs "$app/Contents/MacOS/veildraft")" = arm64
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx 'Signature=adhoc'
+          file="target/artifacts/VeilDraft-${TAG#v}-macOS-arm64.app.zip"
+          mv target/artifacts/VeilDraft-macOS.app.zip "$file"
+          python scripts/release_assets.py macOS verify "$file"
+          export VEILDRAFT_TEST_PDFIUM="$PWD/$app/Contents/Resources/libpdfium.dylib"
+          cargo test --offline --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+      - name: 保留原生构建机的外层摘要
+        shell: bash
+        run: |
+          git diff --exit-code
+          cd target/artifacts
+          python - VeilDraft* *-SHA256SUMS > "${RUNNER_OS}.checksums" <<'PY'
+          import hashlib, sys
+          for name in sys.argv[1:]:
+              with open(name, "rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256")
+              sys.stdout.buffer.write(f"{digest.hexdigest()}  {name}\n".encode())
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ runner.os }}
+          path: target/artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: 比对两端产物并汇总清单
+        working-directory: dist
+        run: |
+          version=${TAG#v}
+          packages=("VeilDraft-$version-Windows-x64-portable.zip" "VeilDraft-$version-macOS-arm64.app.zip" "VeilDraft_${version}_arm64.dmg")
+          sha256sum "${packages[@]}" Windows-SHA256SUMS macOS-SHA256SUMS > SHA256SUMS
+          diff -u <(sort Windows.checksums macOS.checksums) <(sort SHA256SUMS)
+      - name: 确认标签未变并一次发布全部附件
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_OID: ${{ needs.source.outputs.tag_oid }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TAG_OID"
+          cat > notes.md <<'NOTES'
+          ## 素稿 · VeilDraft
+
+          中文办公文档离线脱敏与可逆还原。三个包均含均衡和精细两个本地模型，无需另行下载。
+
+          - Windows x64 请完整解压便携包，使用系统 WebView2。程序未签名，SmartScreen 可能提示未知发布者。
+          - Apple Silicon 请选 DMG 或应用 ZIP。应用为临时签名，未获 Apple 公证，系统可能阻止打开。
+          - 下载 SHA256SUMS。用 PowerShell 的 `Get-FileHash -Algorithm SHA256 文件名` 或 macOS 的 `shasum -a 256 文件名` 比对同名条目。校验不符请勿打开。两份平台清单可用于核对解压后的文件。
+
+          ## English
+
+          Offline redaction and restoration for Chinese office documents. Both CPU models are included.
+
+          - Windows x64 requires system WebView2. Extract the entire portable ZIP. The executable is unsigned and SmartScreen may warn about an unknown publisher.
+          - On Apple Silicon use the DMG or app ZIP. The app is ad hoc signed and has no Apple notarization. macOS may block it.
+          - Compare `Get-FileHash -Algorithm SHA256 FILE` or `shasum -a 256 FILE` with SHA256SUMS before opening. Stop on a mismatch. The two platform manifests list individual files after extraction.
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "VeilDraft $TAG" --notes-file notes.md SHA256SUMS Windows-SHA256SUMS macOS-SHA256SUMS \
+            "VeilDraft-${TAG#v}-Windows-x64-portable.zip" "VeilDraft-${TAG#v}-macOS-arm64.app.zip" "VeilDraft_${TAG#v}_arm64.dmg"

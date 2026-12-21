@@ -1,0 +1,82 @@
+# cargo-deny 机械守卫配置（许可证合规 + 纯离线禁网证明）
+# 说明：M0-1 建立 Cargo workspace 后运行 `cargo deny check` 校验，并写入 GitHub Actions 强门禁。
+
+[graph]
+# B6 / B7 桌面交付目标。Rust 锁文件还会解析 Tauri 移动端专用依赖。
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+    "x86_64-pc-windows-gnullvm",
+    "aarch64-pc-windows-msvc",
+    "i686-pc-windows-msvc",
+]
+all-features = false
+no-default-features = false
+
+[advisories]
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+ignore = []
+
+[licenses]
+# L0–L4 默认启用锁定的 regex 系列和 unicode-segmentation，沿用 MIT 白名单，不设豁免。
+# 仅放行 OSI 宽松开源许可证，严格拦截 GPL / AGPL / LGPL / CC-BY-NC 等传染性或非商用协议
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "0BSD",
+    "Unlicense",
+]
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+# 纯离线机械证明：禁止在依赖树中引入常见网络客户端与遥测库
+deny = [
+    { name = "reqwest", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+    { name = "hyper", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 网络栈" },
+    { name = "ureq", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+    { name = "surf", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+    { name = "attohttpc", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+    { name = "curl", reason = "VeilDraft 严格纯离线，禁止引入 curl 网络库" },
+    { name = "isahc", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+    { name = "tauri-plugin-http", reason = "桌面端禁止网络插件" },
+    { name = "tauri-plugin-updater", reason = "禁止后台联网更新" },
+    { name = "tauri-plugin-clipboard-manager", reason = "M0 不接入剪贴板" },
+    { name = "tauri-plugin-global-shortcut", reason = "禁止全局键盘钩子" },
+    { name = "tungstenite", reason = "禁止 WebSocket 客户端" },
+    { name = "sentry", reason = "禁止遥测" },
+    { name = "reqwest-middleware", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+# P3b 只读随包权重和动态库，禁止构建脚本自动取库及运行时下载。
+[[bans.features]]
+crate = "ort"
+deny = ["default", "download-binaries", "fetch-models"]
+[[bans.features]]
+crate = "ort-sys"
+deny = ["download-binaries"]
+[[bans.features]]
+crate = "tokenizers"
+deny = ["default", "http", "hf-hub"]

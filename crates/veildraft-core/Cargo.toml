@@ -1,0 +1,47 @@
+[package]
+name = "veildraft-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+ner-eval = []
+
+[dependencies]
+csv = "1"
+base64 = "0.21"
+encoding_rs = "0.8"
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8125", "thread_safe"] }
+lopdf = { version = "0.48", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+roxmltree = "0.21"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+regex = "1"
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+
+age = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+tempfile = "3"
+thiserror = "2"
+rust_decimal = { version = "1", default-features = false, features = ["serde-str", "std"] }
+getrandom = "0.4"
+sha2 = "0.11"
+aho-corasick = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3", default-features = false, features = ["OSX_10_14"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+ironcalc_base = "=0.9.1"
+[[example]]
+name = "ner_eval"
+required-features = ["ner-eval"]
+
+[target.'cfg(windows)'.dependencies]
+user-dpapi = { path = "../../support/user-dpapi", version = "1.0.0" }

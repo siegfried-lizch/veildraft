@@ -1,0 +1,16 @@
+{
+  "name": "veildraft-ner-zh-large-int8",
+  "window": 128,
+  "floors": {
+    "address": 0.7,
+    "alias": 0.98,
+    "org": 0.6,
+    "person": 0.94,
+    "public": 0.25,
+    "security_name": 0.8
+  },
+  "sha256": {
+    "int8.onnx": "4af065686237d44b4bd046f32e06eea533c9e300c604b80706a4501369ff6f95",
+    "tokenizer.json": "53ff61207898738bbdc000f38abebef01041c8d23b6270c11855fc692d0a3ad6"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "合成回归项目",
+  "entities": [
+    {"kind":"Company","full":"星屿零号示例公司","aliases":[["Short","星屿零号"],["English","Fictional Isle Zero"]]},
+    {"kind":"Person","full":"虚拟人甲"}
+  ],
+  "rules":{"block":["合成密词"],"allow":["公开示例"]}
+}

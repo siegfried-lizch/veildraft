@@ -1,0 +1,104 @@
+name: Desktop
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 核查公开源码与 Git 历史
+        if: runner.os == 'macOS'
+        run: |
+          python3 scripts/test_oss_audit.py
+          python3 scripts/oss-audit.py
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: 安装 Rust 工具链
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup override set stable
+          cargo install cargo-deny --version 0.22.3 --locked
+      - name: 审核双端依赖与来源
+        run: cargo deny --locked --all-features check
+      - name: 前端依赖、类型检查与单测
+        working-directory: apps/desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: 校验合成集与离线识别
+        run: |
+          cargo clippy --locked -p veildraft-core --all-targets --features ner-eval -- -D warnings
+          cargo test --locked -p veildraft-core --features ner-eval
+      - name: 核验千实体双表导出和还原
+        run: cargo test --locked --release -p veildraft-core --test document thousand_entity_workbook -- --ignored
+      - name: 核验运行时与数据清单
+        run: ${{ runner.os == 'macOS' && 'python3' || 'python' }} scripts/model_assets.py
+      - run: cargo run --locked -p veildraft-cli -- self-check
+      - name: 构建并核验临时签名应用与磁盘映像
+        if: runner.os == 'macOS'
+        run: bash scripts/package-macos.sh
+      - name: 准备 Windows x64 离线 PDF 组件
+        if: runner.os == 'Windows'
+        run: python scripts/prepare-pdfium.py win
+      - name: 构建独立 exe
+        if: runner.os == 'Windows'
+        run: npm --prefix apps/desktop run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
+      - name: 生成便携 ZIP 并逐项核验
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py
+      - name: 在独立目录启动便携包并核验数据目录
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive target/artifacts/VeilDraft-Windows-x64-portable.zip target/portable-check
+          $process = Start-Process target/portable-check/VeilDraft.exe -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 500
+              $process.Refresh()
+              if ($process.HasExited) { throw "程序提前退出" }
+              if ((Get-Date) -gt $deadline) { throw "未检测到主窗口" }
+            } until ($process.MainWindowHandle -ne 0)
+            if (!(Test-Path target/portable-check/data -PathType Container)) {
+              throw "同级 data 目录未创建"
+            }
+          } finally {
+            if (!$process.HasExited) { $process.CloseMainWindow() | Out-Null }
+          }
+      - name: 用随包组件验证文字提取和纯图涂黑
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export VEILDRAFT_TEST_PDFIUM="$(cygpath -w "$PWD/target/portable-check/pdfium.dll")"
+          else
+            export VEILDRAFT_TEST_PDFIUM="$PWD/target/release/bundle/macos/VeilDraft.app/Contents/Resources/libpdfium.dylib"
+          fi
+          cargo test --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+      - name: 检查锁文件和清单是否被构建工具改写
+        run: git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeilDraft-${{ runner.os }}
+          path: target/artifacts/*
+          if-no-files-found: error

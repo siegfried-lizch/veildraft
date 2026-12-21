@@ -1,0 +1,27 @@
+[workspace]
+members = ["support/physical-memory", "support/user-dpapi", "support/dom_query", "support/option-ext", "crates/veildraft-ner", "crates/veildraft-core", "crates/veildraft-cli", "apps/desktop/src-tauri"]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+veildraft-core = { path = "crates/veildraft-core", version = "1.0.0" }
+
+[profile.release]
+strip = "symbols"
+
+# 仅实现锁定版本的 Tauri 构建工具和 dirs-sys 需要的接口，避免引入 MPL 依赖。
+[patch.crates-io]
+dom_query = { path = "support/dom_query" }
+option-ext = { path = "support/option-ext" }
+
+# scrypt 的调试构建保留与发行版相同的工作因子。
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3

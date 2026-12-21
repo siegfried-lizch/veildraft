@@ -1,0 +1,226 @@
+/* 素稿「纸本档案」设计变量（DESIGN.md 为准）：米白纸底、墨黑、纸边细线、朱红印章。
+   原生桌面基线：锁死根视口（零外层滚动条）、14px 正文、6px 细滚动条、清晰焦点外环（≥ 2px 实线，禁止去掉）。
+   纯离线 CSP 不允许外部字体：宋体与黑体都取系统字体，即公文与合同正文本来使用的字形。 */
+@theme {
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Songti SC", "STSong", "SimSun", "宋体", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --font-mono: "SF Mono", "Cascadia Mono", Consolas, "Menlo", monospace;
+
+  /* 纸与墨：ink-50 是纸底，white 是工作纸面，ink-200 是纸边细线，ink-900 是墨。 */
+  --color-white: #fffdf8;
+  --color-ink-50: #f6f2ea;
+  --color-ink-100: #eee7db;
+  --color-ink-200: #ddd3c3;
+  --color-ink-300: #c8bdab;
+  --color-ink-400: #a0968a;
+  --color-ink-500: #736b60;
+  --color-ink-600: #5a534a;
+  --color-ink-700: #433e37;
+  --color-ink-800: #2c2824;
+  --color-ink-900: #1d1b18;
+
+  /* 朱红：印章、主操作、代号批注；浅端是批注底的暖沙色。 */
+  --color-seal-50: #f8efe4;
+  --color-seal-100: #f2e1cf;
+  --color-seal-200: #e8c4b3;
+  --color-seal-300: #d9978a;
+  --color-seal-400: #c9655a;
+  --color-seal-500: #bf4236;
+  --color-seal-600: #b8302a;
+  --color-seal-700: #b3261e;
+  --color-seal-800: #921f19;
+  --color-seal-900: #6e1813;
+
+  /* 状态色：取自纸本世界的墨色——松绿（通过）、赭黄（待核对）、绛红（销毁/阻断）、蓝黑墨水（信息）。 */
+  --color-emerald-50: #eef1e4;
+  --color-emerald-300: #a9bb86;
+  --color-emerald-500: #5f7f3f;
+  --color-emerald-600: #4f6d33;
+  --color-emerald-700: #3f5a28;
+  --color-emerald-800: #33491f;
+  --color-amber-50: #fbf3dd;
+  --color-amber-100: #f6e6bd;
+  --color-amber-200: #efd69a;
+  --color-amber-300: #e0bd6e;
+  --color-amber-400: #d3a64b;
+  --color-amber-500: #c08f2e;
+  --color-amber-600: #a87822;
+  --color-amber-700: #8a6414;
+  --color-amber-800: #6f5011;
+  --color-amber-900: #573f0e;
+  --color-rose-50: #f7eaea;
+  --color-rose-200: #e3bcbf;
+  --color-rose-300: #d1959a;
+  --color-rose-500: #9c3445;
+  --color-rose-600: #87283a;
+  --color-rose-700: #721f30;
+  --color-rose-800: #5c1826;
+  --color-rose-900: #46121d;
+  --color-sky-50: #eef2f6;
+  --color-sky-100: #dde5ee;
+  --color-sky-200: #c4d1e0;
+  --color-sky-500: #4a6a90;
+  --color-sky-600: #3a5a80;
+  --color-sky-700: #2f4a6d;
+  --color-sky-800: #263c58;
+  --color-sky-900: #1d2f45;
+
+  /* 纸面不用大圆角。 */
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --radius-2xl: 4px;
+  --shadow-sm: 0 1px 1px rgb(29 27 24 / 0.08);
+  --shadow-lg: 0 6px 16px -6px rgb(29 27 24 / 0.22);
+  --shadow-xl: 0 10px 28px -10px rgb(29 27 24 / 0.28);
+  --shadow-2xl: 0 18px 44px -14px rgb(29 27 24 / 0.34);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100vh;
+    width: 100vw;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-ink-50 font-sans text-ink-900;
+    font-size: 14px;
+    line-height: 1.43;
+    /* 非文本区禁止误选；输入框、预览正文、抽屉片段与路径展示区单独放开。 */
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  input,
+  textarea,
+  [data-selectable="true"],
+  [data-selectable="true"] * {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: auto;
+  }
+  ::selection {
+    background: var(--color-seal-100);
+    color: var(--color-ink-900);
+  }
+  input,
+  textarea {
+    caret-color: var(--color-seal-700);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-seal-700);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline-offset: 0;
+  }
+  mark {
+    background: transparent;
+  }
+  /* 内部列表与抽屉的细窄叠加滚动条：6px、透明轨道、悬停加深。 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-300) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-ink-300);
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-ink-400);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* 「定位」与改词合并后落到目标行的一次性高亮——朱红细框由实转淡，提示视线落点。 */
+@keyframes vd-flash {
+  0%,
+  35% {
+    background-color: var(--color-seal-100);
+    box-shadow: inset 0 0 0 1.5px var(--color-seal-700);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1.5px transparent;
+  }
+}
+.vd-flash {
+  animation: vd-flash 1.6s cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+/* 底栏操作行（ActionBar）：左侧数值整体区（data-bar-controls）、右侧输出操作区（data-bar-output）紧挨主按钮。
+   左侧实测装不下时整行逐级加档（data-fit），绝不折行、不裁切、不挤走主按钮：① 收起可由选项自明的字样（「输出到：」「PDF：」「处」）；
+   ② 收紧间距与开关内边距；③ 收起「金额：」等标签，下拉最宽 4 字（全名在悬停提示里）。窗口变宽即从 0 档重新量。 */
+[data-bar-row][data-fit~="1"] [data-squeeze] {
+  display: none;
+}
+[data-bar-row][data-fit~="2"],
+[data-bar-row][data-fit~="2"] > [data-bar-controls],
+[data-bar-row][data-fit~="2"] > [data-bar-output] {
+  column-gap: 8px;
+}
+[data-bar-row][data-fit~="2"] [data-numeric] button,
+[data-bar-row][data-fit~="2"] [data-numeric-columns-open] {
+  padding-inline: 6px;
+}
+[data-bar-row][data-fit~="3"] [data-squeeze-late] {
+  display: none;
+}
+[data-bar-row][data-fit~="3"] select {
+  max-width: calc(4em + var(--select-pad, 36px));
+}
+/* ④ 「表格明细」只留表格图标与箭头（名称在悬停与读屏里），主按钮去掉盾牌图标；
+   ⑤ 下拉内边距 36→28px、间距 8→6px、去掉输出区前的点线竖隔。三类数值同款下拉，项目左栏 + PDF 的 1024px 窄窗要用到这两档。 */
+[data-bar-row][data-fit~="4"] [data-squeeze-text] {
+  display: none;
+}
+[data-bar-row][data-fit~="4"] [data-squeeze-icon] {
+  display: inline-flex;
+}
+[data-bar-row][data-fit~="4"] [data-primary-hint] button > svg {
+  display: none;
+}
+[data-bar-row][data-fit~="5"] {
+  --select-pad: 28px;
+}
+[data-bar-row][data-fit~="5"],
+[data-bar-row][data-fit~="5"] > [data-bar-controls],
+[data-bar-row][data-fit~="5"] > [data-bar-output] {
+  column-gap: 6px;
+}
+[data-bar-row][data-fit~="5"] select {
+  padding-left: 6px;
+  padding-right: 18px;
+}
+[data-bar-row][data-fit~="5"] select + svg {
+  right: 3px;
+}
+[data-bar-row][data-fit~="5"] [data-bar-output] > [aria-hidden] {
+  display: none;
+}

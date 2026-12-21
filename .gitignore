@@ -1,0 +1,44 @@
+# 构建产物与依赖
+/target/
+**/target/
+node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# 敏感数据与本地运行态防误提交（严禁任何映射本、密钥与真实文档入仓）
+*.anvault
+*.age
+*.dpapi
+write.lock
+*.key
+*.pem
+*.p12
+*.pfx
+data/
+vault/
+portable.flag
+local-samples/
+real-docs/
+
+# 第三方大体积离线运行时与模型权重（由构建脚本/文档引导下载，不入源码仓）
+models/
+*.onnx
+*.onnx.data
+webview2-fixed/
+pdfium/
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+.env
+.env.*
+
+# E2 文书、独立标注与裁定永远留在仓外
+e2-blind/
+**/private-data/
+__pycache__/
+*.pyc
