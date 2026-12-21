@@ -1,8 +1,8 @@
 # 素稿 · VeilDraft
 
-VeilDraft 是一款纯离线的中文办公文档脱敏与可逆还原桌面工具。把文件拖入工作区，核对公司、人名、证件和金额，导出带代号的副本。收到改稿后，使用原项目或批次记录还原。
+**素稿（VeilDraft）**是一款纯离线的中文办公文档脱敏与可逆还原桌面工具，主要面向**政府公文、金融投行、法律实务与财务会计**等高敏感文书场景。将文档拖入工作区，在本地核对机构、人名、证件与金额并导出代号副本（便于外发协作或交由 AI 辅助审阅）；收到改稿后，再用原项目或批次记录一键还原。
 
-VeilDraft is an offline desktop app for redacting Chinese office documents and restoring placeholders locally. It combines deterministic rules with two optional CPU models. Documents and encrypted mappings stay on your device.
+VeilDraft is an offline desktop app for redacting Chinese office documents and restoring placeholders locally, designed for sensitive workflows in **government, finance, legal, and accounting**. It combines deterministic rules with two optional CPU models—documents and encrypted mappings never leave your device.
 
 ## 下载安装
 

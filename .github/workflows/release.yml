@@ -8,12 +8,17 @@ on:
         description: 已通过桌面检查的版本标签
         type: string
         required: true
+      cloud_macos:
+        description: 同时在云端构建 macOS 并发布双端成品（默认仅创建 Windows 草稿）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  CLOUD_MACOS: ${{ inputs.cloud_macos && 'true' || 'false' }}
   PYTHONUTF8: '1'
   TAURI_CLI_NO_VERSION_CHECK: 'true'
 
@@ -53,8 +58,21 @@ jobs:
           git merge-base --is-ancestor "$commit" origin/main
           test "$TAG" = "v$(jq -r .version apps/desktop/package.json)"
           test "$TAG" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs?branch=main&event=push&head_sha=$commit&status=success" \
-            --jq '.total_count' | grep -Eq '^[1-9][0-9]*$'
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs"
+          run=$(gh api "$runs?branch=main&event=push&head_sha=$commit&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]]
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100")
+          platforms=(windows-latest)
+          if [[ "$CLOUD_MACOS" == true ]]; then
+            platforms+=(macos-15)
+          fi
+          for os in "${platforms[@]}"; do
+            jq -e --arg sha "$commit" --arg name "desktop ($os)" '
+              [.jobs[] | select(.head_sha == $sha and .name == $name)] |
+              length == 1 and .[0].conclusion == "success"
+            ' <<< "$jobs"
+          done
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tag_oid=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
       - name: 核查公开源码、完整历史和标签
@@ -67,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: ${{ fromJSON(inputs.cloud_macos && '["windows-latest","macos-15"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
@@ -182,20 +200,35 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
-      - name: 比对两端产物并汇总清单
+      - name: 复核原生构建机摘要，仅在双端云构建时生成总清单
         working-directory: dist
         run: |
           version=${TAG#v}
-          packages=("VeilDraft-$version-Windows-x64-portable.zip" "VeilDraft-$version-macOS-arm64.app.zip" "VeilDraft_${version}_arm64.dmg")
-          sha256sum "${packages[@]}" Windows-SHA256SUMS macOS-SHA256SUMS > SHA256SUMS
-          diff -u <(sort Windows.checksums macOS.checksums) <(sort SHA256SUMS)
-      - name: 确认标签未变并一次发布全部附件
+          files=("VeilDraft-$version-Windows-x64-portable.zip" Windows-SHA256SUMS)
+          checks=(Windows.checksums)
+          if [[ "$CLOUD_MACOS" == true ]]; then
+            files+=("VeilDraft-$version-macOS-arm64.app.zip" "VeilDraft_${version}_arm64.dmg" macOS-SHA256SUMS)
+            checks+=(macOS.checksums)
+          fi
+          sha256sum "${files[@]}" > verified
+          sort "${checks[@]}" > expected
+          diff -u expected <(sort verified)
+          if [[ "$CLOUD_MACOS" == true ]]; then
+            mv verified SHA256SUMS
+          fi
+      - name: 确认标签未变，创建 Windows 草稿或发布双端云构建
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_OID: ${{ needs.source.outputs.tag_oid }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TAG_OID"
+          if [[ "$CLOUD_MACOS" != true ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "VeilDraft $TAG" --notes "等待核验同一标签的 macOS 成品和统一 SHA256SUMS。" \
+              "VeilDraft-${TAG#v}-Windows-x64-portable.zip" Windows-SHA256SUMS
+            exit 0
+          fi
           cat > notes.md <<'NOTES'
           ## 素稿 · VeilDraft
 

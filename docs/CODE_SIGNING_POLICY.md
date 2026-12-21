@@ -2,7 +2,11 @@
 
 ## v1.0.0
 
-[发行工作流](../.github/workflows/release.yml)在 GitHub Actions 的 Windows x64 和 macOS arm64 主机上分别从版本标签构建。请从 [GitHub Releases](https://github.com/siegfried-lizch/veildraft/releases) 下载对应版本的安装文件和 SHA256SUMS。
+[发行工作流](../.github/workflows/release.yml)在 GitHub Actions 的 Windows x64 原生主机上从 `v1.0.0` 标签构建便携包，并在独立目录解压、启动和自检。
+
+发布当日 GitHub 免费 macOS arm64 主机容量受限。维护者在 Apple Silicon 维护机上从同一公开标签对应的提交离线构建 macOS 应用及磁盘映像，使用临时签名并核验随包组件。
+
+两端安装包与两份解压文件清单统一列入 `SHA256SUMS`，一并发布在 [GitHub Releases](https://github.com/siegfried-lizch/veildraft/releases)。请下载对应的安装包和总清单。
 
 - Windows 便携包中的 VeilDraft.exe 没有第三方代码签名，SmartScreen 可能显示未知发布者。解压前在 PowerShell 中运行 `Get-FileHash -Algorithm SHA256 .\VeilDraft-1.0.0-Windows-x64-portable.zip`，与清单中同名文件的摘要逐位比对。
 - macOS 应用及磁盘映像使用临时签名，未获 Apple 公证。系统可能阻止打开。在终端中运行 `shasum -a 256 文件名`，核对下载的 ZIP 或 DMG。
