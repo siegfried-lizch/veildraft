@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DetectedCandidateDto, MaskPlanDto, PlanTermDto } from "../api/types.ts";
-import { renamedNotice, termKey } from "../work/planEdits.ts";
+import { editTerm, renamedNotice, termKey } from "../work/planEdits.ts";
 import { barPlacement, correctionOf, correctionText, batchTitle, expiryLabel, groupRows, hasLabel, hintRows, keptRegions, regionConflicts, regionHint, planRows, regionInKeptPublic, rowFromCandidate, sliceHighlight, summaryTotal, whenLabel } from "./quick.ts";
 
 const term = (original: string, extra: Partial<PlanTermDto> = {}): PlanTermDto => ({
@@ -243,4 +243,29 @@ test("改词后按新词定位摘要行；零命中的新词不给行键", () =>
   assert.equal(termKey(next, "空词"), null);
   assert.equal(termKey(next, "不存在"), null);
   assert.equal(renamedNotice("某某科技有限公司"), "已改为“某某科技有限公司”");
+});
+
+test("改到已有等价写法时跟随计划原词，零命中、旧版样本和强制项与摘要一致", () => {
+  const next = plan([
+    ent("empty", "Company", "ABC", [term("ABC", { samples: [], occurrenceCount: 0 })]),
+    ent("kept", "Company", "ABC", [term("ABC", { selected: false, occurrenceCount: 0 })]),
+    ent("active", "Company", "ABC", [term("ABC", { selected: false, mandatory: true, samples: [], occurrenceCount: 2 })]),
+  ]);
+  const rows = planRows(next, [], new Set());
+  assert.deepEqual(rows.map(r => r.key), ["kept:ABC", "active:ABC"]);
+  assert.equal(termKey(next, "Ａ Ｂ\u200bＣ"), rows.find(r => r.selected)?.key);
+});
+
+test("勾选的简称改成同一规范词不能再取消自己，改成不同词才取消旧词", async () => {
+  const next = plan([ent("e", "Company", "星屿公司", [term("星屿", { form: "Short" })])]);
+  const [row] = planRows(next, [], new Set());
+  const added = plan([...next.entities, ent("new", "Company", "星屿零号", [term("星屿零号")])]);
+  for (const word of ["星 屿", "星屿零号", "零命中"]) {
+    const sent: string[] = [];
+    await editTerm(async (edit) => {
+      sent.push(edit.action);
+      return added;
+    }, row, row.kind, word);
+    assert.deepEqual(sent, word === "星屿零号" ? ["add_term", "toggle"] : ["add_term"]);
+  }
 });

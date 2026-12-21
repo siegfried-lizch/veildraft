@@ -77,6 +77,7 @@ export function BatchSummary({
   const locate = (key: string) => {
     setQuery("");
     const g = rows.find((r) => r.key === key)?.group ?? (lowRows.some((r) => r.key === key) ? "low" : null);
+    if (g === "low" && lowRows.find((r) => r.key === key)?.badge !== badge) setBadge("all");
     if (g) setClosed((c) => ({ ...c, [g]: false }));
     setSeek(key);
   };

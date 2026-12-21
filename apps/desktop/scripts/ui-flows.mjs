@@ -392,6 +392,7 @@ const pickBar = `document.querySelector('${drawer} [data-pick]')`;
 /** 在抽屉第一条原文里拖选 word，等就地浮条出现并核对位置：贴选区下方 6px 或翻到上方，左右不出列表，计数栏不变形。 */
 async function pickTerm(word) {
   await waitFor(`!!document.querySelector('${drawer} [data-original] mark')`, "上下文");
+  const listTop = await js(`document.querySelector('${drawer} ol').getBoundingClientRect().top`);
   await dragWord(`document.querySelector('${drawer} [data-original]')`, word);
   await waitFor(`${pickBar}?.dataset.pick === 'valid' && ${pickBar}.querySelector('b')?.textContent === ${JSON.stringify(word)}`, "就地浮条");
   const geo = await js(`(() => {
@@ -400,6 +401,7 @@ async function pickTerm(word) {
     const ol = document.querySelector('${drawer} ol').getBoundingClientRect();
     return { below: b.top - s.bottom, above: s.top - b.bottom, inside: b.left >= ol.left && b.right <= ol.right };
   })()`);
+  assert(await js(`document.querySelector('${drawer} ol').getBoundingClientRect().top === ${listTop}`), "浮条出现后列表不能跳动");
   assert((Math.abs(geo.below - 6) < 1.5 || Math.abs(geo.above - 6) < 1.5) && geo.inside, `浮条应贴选区 6px 且不出列表：${JSON.stringify(geo)}`);
   assert(await js(`document.querySelector('${drawer} [aria-live="polite"]').textContent.startsWith('共出现') && getComputedStyle(document.querySelector('${drawer} [data-drag-hint]')).visibility === 'hidden'`), "计数栏应保持稳态，提示行占位隐藏");
   assert(await js(`[document.documentElement, document.querySelector('${drawer}'), document.querySelector('${drawer} ol')].every(el => el.scrollWidth <= el.clientWidth && (el.tagName === 'OL' || el.scrollHeight <= el.clientHeight))`), "上下文溢出");
@@ -725,6 +727,70 @@ await flow("极速改词（MaskPlan）：全称原号改名、简称跟随且代
   assert(req.planVersion === (await planVersion(req.quickSessionId)), "导出应带改词后的计划版本");
 });
 
+await flow("拖选竞态：选区已清空但 selectionchange 尚未送达，Enter 不写计划", async () => {
+  await open("ai=1");
+  await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
+  await waitFor(`!!${row("星屿")}`, "摘要");
+  await js(`${row("星屿")}.click()`);
+  await pickTerm("星屿零号");
+  await js(`(() => {
+    getSelection().removeAllRanges();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  })()`);
+  await settled();
+  assert(!(await planEdits()).length, "选区已清空却改写了计划");
+});
+
+await flow("拖选竞态：按键已处理、输入控件、弹窗、忙碌与同文异处均不误确认", async () => {
+  await open("ai=1");
+  await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
+  await waitFor(`!!${row("星屿")}`, "摘要");
+  await js(`${row("星屿")}.click()`);
+  await pickTerm("星屿零号");
+  // 手动补送迟到的 selectionchange，未换选区时浮条须保持。已拦截与编辑中的 Enter 都不能写。
+  await js(`(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+    const enter = (opts = {}) => new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...opts });
+    document.addEventListener("keydown", e => e.preventDefault(), { once: true });
+    document.body.dispatchEvent(enter());
+    for (const opts of [{ isComposing: true }, { repeat: true }, { ctrlKey: true }]) document.body.dispatchEvent(enter(opts));
+    document.querySelector('${drawer} input').dispatchEvent(enter());
+  })()`);
+  await settled();
+  assert(!(await planEdits()).length && await js(`!!${pickBar}`), "被拦截的按键不应写入或收起浮条");
+  // 将同样文字选到“脱敏后”行，赶在 selectionchange 之前点旧按钮。
+  await js(`(() => {
+    const p = document.querySelector('${drawer} li p:nth-of-type(3)');
+    const r = document.createRange();
+    r.setStart(p.querySelector('mark').firstChild, 0);
+    r.setEnd(p.querySelector('mark').nextSibling, 2);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+    if (getSelection().toString() !== '星屿零号') throw new Error("同文异处选区不符");
+    ${pickBar}.querySelector('button').click();
+  })()`);
+  await settled();
+  assert(!(await planEdits()).length && await js(`!${pickBar}`), "同文异处不能用旧按钮确认");
+  await pickTerm("星屿零号");
+  await clickText("改词", drawer + " button");
+  await waitFor(`!!document.querySelector('[role=dialog] input')`, "改词弹窗");
+  await key("Enter", 0, "Enter", 13);
+  assert(!(await planEdits()).length && (await dialogs()) === 1, "弹窗 Enter 不应触发抽屉改词");
+  await clickText("取消", '[role=dialog] button');
+  await waitFor(`!document.querySelector('[role=dialog]')`, "关弹窗");
+  await pickTerm("星屿零号");
+  assert(await js(`(async () => {
+    ${rowCheckbox("虚拟人甲")}.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const hidden = !${pickBar} && getComputedStyle(document.querySelector('${drawer} [data-drag-hint]')).visibility === "hidden";
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    return window.__planBusy && hidden;
+  })()`), "计划写入中应收起浮条和提示");
+  await settled();
+  const edits = await planEdits();
+  assert(edits.length === 1 && edits[0].action === "toggle", "忙碌中不应额外改词");
+});
+
 await flow("原文拖选修正引导：点行直开原文、常驻提示、就地浮条、无效选区灰字、Esc 两层、弹窗导流、Enter 确认非全称改词并跟进新词", async () => {
   await open("ai=1");
   await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
@@ -741,6 +807,23 @@ await flow("原文拖选修正引导：点行直开原文、常驻提示、就�
   await js(`${row("虚拟人甲")}.click()`);
   await sleep(150);
   assert((await calls("quick_get_context_samples")).length === reads && (await js(`!document.querySelector('${drawer}').textContent.includes('正在读取上下文')`)), "点已打开的同一词不应重新读取");
+  // 跨片段扩选中不弹，松开 Shift 才给提示，迟到的 selectionchange 不能误收起。
+  await js(`(() => {
+    const [first, second] = document.querySelectorAll('${drawer} [data-original]');
+    const r = document.createRange();
+    r.setStart(first.querySelector("mark").firstChild, 0);
+    r.setEnd(second.querySelector("mark").firstChild, 2);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+    document.dispatchEvent(new Event("selectionchange"));
+  })()`);
+  assert(await js(`!${pickBar}`), "扩选中不弹浮条");
+  await key("Shift", 0, "ShiftLeft", 16);
+  await waitFor(`${pickBar}?.dataset.pick === 'invalid'`, "跨片段松开 Shift 后提示");
+  await js(`document.dispatchEvent(new Event("selectionchange"))`);
+  await settled();
+  assert(await js(`${pickBar}?.dataset.pick === 'invalid'`), "跨片段提示不应被迟到的选区事件收起");
+  await key("Escape", 0, "Escape", 27);
   // 落在「脱敏后」行：灰字提示，不静默。
   await dragWord(`document.querySelector('${drawer} li p:nth-of-type(3)')`, "签订本合成协议");
   await waitFor(`${pickBar}?.dataset.pick === 'invalid' && ${pickBar}.textContent === '请在同一条原文里拖选'`, "无效选区灰字");
@@ -763,6 +846,7 @@ await flow("原文拖选修正引导：点行直开原文、常驻提示、就�
   // 非全称（简称）拖选改词：Enter 确认，抽屉跟到新词、新行高亮并轻提示。
   await js(`${row("星屿")}.querySelector('span').click()`);
   await waitFor(`document.querySelector('${drawer} p[title]')?.title === '星屿'`, "简称抽屉");
+  assert(await js(`!${hint}?.classList.contains('vd-flash')`), "切换词条后不应重放上一词的提示动画");
   await pickTerm("星屿零号");
   assert(await js(`${pickBar}.querySelector('del').textContent === '星屿'`), "浮条应显示 旧词 → 新词");
   await key("Enter", 0, "Enter", 13);
@@ -771,6 +855,26 @@ await flow("原文拖选修正引导：点行直开原文、常驻提示、就�
   // 「星屿」是未确认的短简称（未勾选），只补录新词、不需再取消原词。
   const edits = await planEdits();
   assert(edits.length === 1 && edits[0].action === "add_term" && edits[0].original === "星屿零号", `简称改词应补录新词：${JSON.stringify(edits)}`);
+});
+
+await flow("项目拖选：必替词禁改，已勾选简称先补新词再取消原词，定位最终计划", async () => {
+  await unlockProject("project=1&block=1");
+  await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
+  const blocked = "星屿零号示例公司";
+  await waitFor(`!!${row(blocked)}`, "项目摘要");
+  await js(`${row(blocked)}.click()`);
+  await waitFor(`!!document.querySelector('${drawer} [data-original]')`, "必替词上下文");
+  await dragWord(`document.querySelector('${drawer} [data-original]')`, "星屿零号");
+  await key("Enter", 0, "Enter", 13);
+  await settled();
+  assert(await js(`!document.querySelector('${drawer} [data-drag-hint]') && !${pickBar}`) && !(await planEdits()).length, "必替词不得拖选改词");
+  await decide("星屿", true);
+  await js(`${row("星屿")}.click()`);
+  await waitFor(`document.querySelector('${drawer} p[title]')?.title === '星屿'`, "简称原文");
+  await selectTerm("星屿零号");
+  const [add, off] = (await planEdits()).slice(-2);
+  assert(add?.action === "add_term" && add.original === "星屿零号" && off?.action === "toggle" && off.original === "星屿" && !off.selected, "已勾选简称改词操作顺序错误");
+  assert(await js(`${rowCheckbox("星屿零号")}.checked && !${rowCheckbox("星屿")}.checked && ${text("已改为“星屿零号”")}`), "最终计划应勾选新词、取消原词并提示");
 });
 
 await flow("项目改词与补录只进本批计划、导出成功后才写入项目；全局黑名单词不能取消也不能改词", async () => {

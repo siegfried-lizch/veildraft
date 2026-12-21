@@ -1,6 +1,9 @@
 // 摘要上的词条编辑一律落成 MaskPlan 原子操作（双模式共用）。
 import type { EntityKind, MaskPlanDto, PlanEdit } from "../api/types.ts";
-import type { SummaryRow } from "../lib/quick.ts";
+import { planRows, type SummaryRow } from "../lib/quick.ts";
+
+// 对齐核心 normalized：计划按规范词勾选，摘要行键仍保留计划返回的实际写法。
+const planWord = (s: string) => s.normalize("NFKC").replace(/[\p{White_Space}\u200b-\u200f\u2060\ufeff\u00ad]/gu, "");
 
 type Update = (edit: PlanEdit) => Promise<MaskPlanDto>;
 
@@ -14,7 +17,10 @@ export async function editTerm(update: Update, row: SummaryRow, kind: EntityKind
     return update({ action: "rename_full", entityId: row.entityId, ...(renamed ? { original: word } : {}), ...(kind !== row.kind ? { kind } : {}) });
   }
   const added = await update({ action: "add_term", original: word, kind });
-  if (row.entityId && row.selected) return update({ action: "toggle", original: row.original, selected: false });
+  // 等价写法在后端是同一项，取消原词会把刚勾选的新词一起取消。
+  if (row.entityId && row.selected && planWord(word) !== planWord(row.original) && termKey(added, word)) {
+    return update({ action: "toggle", original: row.original, selected: false });
+  }
   return added;
 }
 
@@ -35,10 +41,9 @@ export function mergedTarget(plan: MaskPlanDto): { key: string; original: string
  * 改词后新词所在摘要行的键（`实体:原词`）。同名词条有多个时取已勾选的那条；计划里没有或零命中返回 null。
  */
 export function termKey(plan: MaskPlanDto, original: string): string | null {
-  // 与 planRows 同口径：零命中的词不进摘要，没有可定位的行。
-  const hits = plan.entities.flatMap((e) => e.terms.filter((t) => t.original === original && ((t.occurrenceCount ?? t.samples.length) > 0 || t.samples.length > 0)).map((t) => ({ e, t })));
-  const hit = hits.find((x) => x.t.selected || x.t.mandatory) ?? hits[0];
-  return hit ? `${hit.e.entityId}:${original}` : null;
+  const wanted = planWord(original);
+  const hits = planRows(plan, [], new Set()).filter((row) => planWord(row.original) === wanted);
+  return (hits.find((row) => row.selected) ?? hits[0])?.key ?? null;
 }
 
 /** 改词成功（未自动合并）的轻提示。 */

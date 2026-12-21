@@ -20,7 +20,25 @@ export function useDocked(): boolean {
 }
 
 /** 松手时记下的拖选：判定结果、原始选区文字与首末行矩形（列表内容坐标）。 */
-type Pick = Correction & { raw: string; first: LineBox; last: LineBox };
+type Pick = Correction & {
+  raw: string;
+  first: LineBox;
+  last: LineBox;
+  start: Node;
+  startOffset: number;
+  end: Node;
+  endOffset: number;
+};
+
+// selectionchange 可能晚于按键到达。Range 是活对象，须逐项比对松手时的端点，避免同文异处误认。
+function stillSelected(p: Pick, list: HTMLOListElement | null): boolean {
+  const sel = window.getSelection();
+  if (!list || sel?.rangeCount !== 1 || sel.isCollapsed) return false;
+  const r = sel.getRangeAt(0);
+  return list.contains(r.commonAncestorContainer)
+    && r.startContainer === p.start && r.startOffset === p.startOffset
+    && r.endContainer === p.end && r.endOffset === p.endOffset && r.toString() === p.raw;
+}
 
 /** Enter 落在这些控件上时交给控件自己处理，不确认改词。 */
 const formTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || !!t.closest("input, textarea, select, button, [role=menu]"));
@@ -82,14 +100,17 @@ export function ContextDrawer({
   const bar = useRef<HTMLLIElement>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  const word = pick && "word" in pick ? pick.word : "";
   const live = !!onEdit && !busy && !loading && samples.length > 0;
+  const word = live && pick && "word" in pick ? pick.word : "";
   useEffect(() => {
     if (!live) {
       setPick(null);
       return;
     }
+    let timer: number | undefined;
+    let dragging = false;
     const read = () => {
+      if (dialogOpen() || !panel.current?.offsetParent) return setPick(null);
       const ol = list.current;
       const sel = window.getSelection();
       const range = ol && sel?.rangeCount === 1 && !sel.isCollapsed ? sel.getRangeAt(0) : null;
@@ -104,24 +125,41 @@ export function ContextDrawer({
       const dx = ol.scrollLeft - box.left - ol.clientLeft;
       const dy = ol.scrollTop - box.top - ol.clientTop;
       const toBox = (r: DOMRect): LineBox => ({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy });
-      setPick({ ...verdict, raw, first: toBox(rects[0]), last: toBox(rects[rects.length - 1]) });
+      setPick({
+        ...verdict, raw, first: toBox(rects[0]), last: toBox(rects[rects.length - 1]),
+        start: range.startContainer, startOffset: range.startOffset,
+        end: range.endContainer, endOffset: range.endOffset,
+      });
     };
-    const later = () => setTimeout(read, 0);
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, 0);
+    };
+    const onDown = (e: MouseEvent) => {
+      dragging = e.button === 0 && !!list.current?.contains(e.target as Node) && !bar.current?.contains(e.target as Node);
+      if (bar.current?.contains(e.target as Node)) return;
+      window.clearTimeout(timer);
+      setPick(null);
+    };
     const onUp = (e: MouseEvent) => {
-      if (!bar.current?.contains(e.target as Node)) later();
+      if (e.button !== 0) return;
+      if (dragging) later();
+      dragging = false;
     };
     const onShift = (e: KeyboardEvent) => {
-      if (e.key === "Shift") later();
+      if (e.key === "Shift" && !dragging) later();
     };
     // 选区一变（重新拖动、点空白收起、Shift+方向键扩选中）就先收起浮条，避免 Enter 确认过期选区。
     const onChange = () => {
-      const sel = window.getSelection();
-      setPick((p) => (p && sel && !sel.isCollapsed && sel.toString() === p.raw ? p : null));
+      setPick((p) => (p && stillSelected(p, list.current) ? p : null));
     };
+    window.addEventListener("mousedown", onDown);
     window.addEventListener("mouseup", onUp);
     window.addEventListener("keyup", onShift);
     document.addEventListener("selectionchange", onChange);
     return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("mousedown", onDown);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("keyup", onShift);
       document.removeEventListener("selectionchange", onChange);
@@ -138,11 +176,15 @@ export function ContextDrawer({
     setPick(null);
   };
   const confirm = () => {
-    if (!word || !onEdit) return;
+    if (!word || !pick || !onEdit || dialogOpen() || !panel.current?.offsetParent) return;
+    if (!stillSelected(pick, list.current)) {
+      setPick(null);
+      return;
+    }
     clearPick();
     onEdit(word);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialogOpen() || !panel.current?.offsetParent) return;
       if (e.key === "Escape") {
@@ -151,7 +193,9 @@ export function ContextDrawer({
         const sel = window.getSelection();
         if (pick || (sel && !sel.isCollapsed && list.current?.contains(sel.anchorNode))) clearPick();
         else onClose();
-      } else if (e.key === "Enter" && word && !busy && !e.defaultPrevented && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !formTarget(e.target)) {
+      } else if (e.key === "Enter" && word) {
+        if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (formTarget(e.target) || formTarget(document.activeElement)) return;
         e.preventDefault();
         confirm();
       } else if (e.key === "F7" && samples.length) {
@@ -221,7 +265,7 @@ export function ContextDrawer({
             </p>
           )}
           <ol ref={list} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto p-3" data-selectable="true">
-            {pick && (
+            {live && pick && (
               <li
                 ref={bar}
                 data-pick={word ? "valid" : "invalid"}

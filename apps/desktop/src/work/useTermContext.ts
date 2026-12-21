@@ -21,11 +21,14 @@ export function useTermContext(mode: "project" | "quick", session: string) {
   const [counts, setCounts] = useState(new Map<string, Count>());
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<Drawer>({ samples: [] });
+  // 弹窗导流时递增以重播一次动画，换词或关闭时清零，避免新抽屉重播。
+  const [hint, setHint] = useState(0);
   const active = useRef<string | null>(null);
   const requests = useRef(new Map<string, symbol>());
   useEffect(() => () => requests.current.clear(), []);
 
   const close = () => {
+    setHint(0);
     active.current = null;
     setOpenKey(null);
     setDrawer({ samples: [] });
@@ -37,6 +40,7 @@ export function useTermContext(mode: "project" | "quick", session: string) {
     const save = (value: Count) => setCounts((prev) => new Map(prev).set(original, value));
     save("loading");
     if (key) {
+      if (key !== active.current) setHint(0);
       active.current = key;
       setOpenKey(key);
       setDrawer({ samples: [], loading: true });
@@ -67,13 +71,6 @@ export function useTermContext(mode: "project" | "quick", session: string) {
     if (active.current === r.key && !drawer.error) return;
     void check(r.original, r.key);
   };
-  /** 抽屉提示行轻闪信号：递增值，1.6 秒后归零，下次打开抽屉不再重放。 */
-  const [hint, setHint] = useState(0);
-  useEffect(() => {
-    if (!hint) return;
-    const t = setTimeout(() => setHint(0), 1600);
-    return () => clearTimeout(t);
-  }, [hint]);
   /** 「改词」弹窗里的「去原文拖选」：打开（或保持）该词的原文抽屉，并轻闪拖选提示。 */
   const drag = (r: SummaryRow) => {
     open(r);
