@@ -94,7 +94,7 @@ jobs:
           else
             export VEILDRAFT_TEST_PDFIUM="$PWD/target/release/bundle/macos/VeilDraft.app/Contents/Resources/libpdfium.dylib"
           fi
-          cargo test --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+          cargo test --locked --release -p veildraft-core --test document -- --include-ignored --test-threads=1
       - name: 检查锁文件和清单是否被构建工具改写
         run: git diff --exit-code
       - uses: actions/upload-artifact@v4

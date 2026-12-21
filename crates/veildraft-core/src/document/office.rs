@@ -343,6 +343,8 @@ impl Package {
         }
         let mut src = ZipArchive::new(Cursor::new(data)).map_err(invalid)?;
         let mut dst = ZipWriter::new(Cursor::new(Vec::new()));
+        // 仅新写的部件固定 ZIP 创建系统，避免同一文档在 Windows 与 macOS 上产生不同摘要。
+        let rewritten = SimpleFileOptions::default().system(zip::System::Unix);
         for i in 0..src.len() {
             let f = src.by_index(i).map_err(invalid)?;
             let original = f.name().map_err(invalid)?.into_owned();
@@ -352,8 +354,7 @@ impl Package {
             };
             if let Some((range, book)) = self.nested.get(&path) {
                 let output = book.write(bytes, &blocks[range.clone()])?;
-                dst.start_file(original, SimpleFileOptions::default())
-                    .map_err(invalid)?;
+                dst.start_file(original, rewritten).map_err(invalid)?;
                 dst.write_all(&output)?;
                 continue;
             }
@@ -368,8 +369,7 @@ impl Package {
             if path.starts_with("word/") {
                 xml = preserve_space(xml)?;
             }
-            dst.start_file(original, SimpleFileOptions::default())
-                .map_err(invalid)?;
+            dst.start_file(original, rewritten).map_err(invalid)?;
             dst.write_all(xml.as_bytes())?;
         }
         Ok(dst.finish().map_err(invalid)?.into_inner())

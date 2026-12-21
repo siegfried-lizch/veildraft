@@ -152,6 +152,12 @@ fn excel_s1_caches_and_selected_columns() {
         .unwrap();
     let masked = &res.files[0].data;
     assert_eq!(res.files[0].amounts, 4);
+    let mut archive = ZipArchive::new(Cursor::new(masked)).unwrap();
+    assert_eq!(
+        archive.by_name(BOOK).unwrap().system(),
+        zip::System::Unix,
+        "请对重写的 ZIP 部件显式固定创建系统，避免平台默认值改变整包摘要"
+    );
     assert!(part(masked, BOOK).contains("fullCalcOnLoad=\"1\""));
     assert!(!part(masked, S2).contains("73132"));
     assert!(!part(masked, "xl/charts/chart1.xml").contains("Cache>"));

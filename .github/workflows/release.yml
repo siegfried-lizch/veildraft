@@ -135,7 +135,7 @@ jobs:
             }
           }
           $env:VEILDRAFT_TEST_PDFIUM = Join-Path $dir pdfium.dll
-          cargo test --offline --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+          cargo test --offline --locked --release -p veildraft-core --test document -- --include-ignored --test-threads=1
 
       - name: macOS arm64 临时签名、版本、双模型与 PDFium 自检
         if: runner.os == 'macOS'
@@ -150,7 +150,7 @@ jobs:
           mv target/artifacts/VeilDraft-macOS.app.zip "$file"
           python scripts/release_assets.py macOS verify "$file"
           export VEILDRAFT_TEST_PDFIUM="$PWD/$app/Contents/Resources/libpdfium.dylib"
-          cargo test --offline --locked -p veildraft-core --test document -- --include-ignored --test-threads=1
+          cargo test --offline --locked --release -p veildraft-core --test document -- --include-ignored --test-threads=1
       - name: 保留原生构建机的外层摘要
         shell: bash
         run: |
