@@ -25,7 +25,12 @@ const files: string[] = [];
     } else if (/\.tsx?$/.test(name) && !/\.test\.ts$/.test(name)) files.push(p);
   }
 })(SRC);
-const parsed = files.map((f) => ({ f: f.slice(SRC.length), sf: ts.createSourceFile(f, read(f), ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS) }));
+const sourceKey = (path: string) => path.replaceAll("\\", "/");
+test("源码守卫在 Windows 和 macOS 上使用相同的相对路径", () => {
+  assert.equal(sourceKey("work\\BatchSummary.tsx"), "work/BatchSummary.tsx", "请在比较前统一源码路径分隔符");
+  assert.equal(sourceKey("project/ProjectWork.tsx"), "project/ProjectWork.tsx");
+});
+const parsed = files.map((f) => ({ f: sourceKey(f.slice(SRC.length)), sf: ts.createSourceFile(f, read(f), ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS) }));
 function each(fn: (n: ts.Node, f: string, sf: ts.SourceFile) => void) {
   for (const { f, sf } of parsed) {
     const visit = (n: ts.Node) => {
