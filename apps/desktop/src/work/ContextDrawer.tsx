@@ -1,7 +1,7 @@
 // 右侧上下文高亮抽屉：原文 ↔ 脱敏后对照与逐处跳转（F7 / Shift+F7）。
 // 逻辑宽度 ≥ 1120px 并排停靠（380px），更窄时右侧浮层滑出，不挤压主列表。
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { correctionText, sliceHighlight } from "../lib/quick.ts";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { barPlacement, correctionOf, sliceHighlight, type Correction, type LineBox } from "../lib/quick.ts";
 import { Button, Icon, Spinner, dialogOpen, useWindowWidth } from "../ui/kit.tsx";
 
 export interface DrawerSample {
@@ -18,6 +18,12 @@ export const DOCK_WIDTH = 1120;
 export function useDocked(): boolean {
   return useWindowWidth() >= DOCK_WIDTH;
 }
+
+/** 松手时记下的拖选：判定结果、原始选区文字与首末行矩形（列表内容坐标）。 */
+type Pick = Correction & { raw: string; first: LineBox; last: LineBox };
+
+/** Enter 落在这些控件上时交给控件自己处理，不确认改词。 */
+const formTarget = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || !!t.closest("input, textarea, select, button, [role=menu]"));
 
 export function ContextDrawer({
   title,
@@ -36,6 +42,7 @@ export function ContextDrawer({
   children,
   more,
   onMore,
+  flashHint,
 }: {
   title: string;
   tag?: string | null;
@@ -57,6 +64,8 @@ export function ContextDrawer({
   more?: boolean;
   /** 已显示的少于总数时，按 offset 续取下一页。 */
   onMore?: () => void;
+  /** 拖选提示行轻闪信号：值变化（非 0）时闪一次。 */
+  flashHint?: number;
 }) {
   const docked = useDocked();
   const [index, setIndex] = useState(0);
@@ -68,12 +77,83 @@ export function ContextDrawer({
   useEffect(() => {
     refs.current[index]?.scrollIntoView({ block: "nearest" });
   }, [index]);
+  // 原文拖选修正：只在松开鼠标或 Shift 后读取选区并弹出就地浮条，拖动过程中不闪动。
+  const list = useRef<HTMLOListElement>(null);
+  const bar = useRef<HTMLLIElement>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const word = pick && "word" in pick ? pick.word : "";
+  const live = !!onEdit && !busy && !loading && samples.length > 0;
+  useEffect(() => {
+    if (!live) {
+      setPick(null);
+      return;
+    }
+    const read = () => {
+      const ol = list.current;
+      const sel = window.getSelection();
+      const range = ol && sel?.rangeCount === 1 && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+      const node = range?.commonAncestorContainer;
+      if (!ol || !range || !node || !ol.contains(node)) return setPick(null);
+      const origin = (node instanceof Element ? node : node.parentElement)?.closest("[data-original]");
+      const raw = range.toString();
+      const verdict = correctionOf(raw, title, !!origin && ol.contains(origin));
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+      if (!verdict || !rects.length) return setPick(null);
+      const box = ol.getBoundingClientRect();
+      const dx = ol.scrollLeft - box.left - ol.clientLeft;
+      const dy = ol.scrollTop - box.top - ol.clientTop;
+      const toBox = (r: DOMRect): LineBox => ({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy });
+      setPick({ ...verdict, raw, first: toBox(rects[0]), last: toBox(rects[rects.length - 1]) });
+    };
+    const later = () => setTimeout(read, 0);
+    const onUp = (e: MouseEvent) => {
+      if (!bar.current?.contains(e.target as Node)) later();
+    };
+    const onShift = (e: KeyboardEvent) => {
+      if (e.key === "Shift") later();
+    };
+    // 选区一变（重新拖动、点空白收起、Shift+方向键扩选中）就先收起浮条，避免 Enter 确认过期选区。
+    const onChange = () => {
+      const sel = window.getSelection();
+      setPick((p) => (p && sel && !sel.isCollapsed && sel.toString() === p.raw ? p : null));
+    };
+    window.addEventListener("mouseup", onUp);
+    window.addEventListener("keyup", onShift);
+    document.addEventListener("selectionchange", onChange);
+    return () => {
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("keyup", onShift);
+      document.removeEventListener("selectionchange", onChange);
+    };
+  }, [live, title]);
+  useLayoutEffect(() => {
+    const ol = list.current;
+    const el = bar.current;
+    if (!pick || !ol || !el) return setPos(null);
+    setPos(barPlacement(pick.first, pick.last, { width: el.offsetWidth, height: el.offsetHeight }, { width: ol.clientWidth, top: ol.scrollTop, bottom: ol.scrollTop + ol.clientHeight }));
+  }, [pick]);
+  const clearPick = () => {
+    window.getSelection()?.removeAllRanges();
+    setPick(null);
+  };
+  const confirm = () => {
+    if (!word || !onEdit) return;
+    clearPick();
+    onEdit(word);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialogOpen() || !panel.current?.offsetParent) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        // 两层退出：先收起选区与浮条，再按一次才关抽屉。
+        const sel = window.getSelection();
+        if (pick || (sel && !sel.isCollapsed && list.current?.contains(sel.anchorNode))) clearPick();
+        else onClose();
+      } else if (e.key === "Enter" && word && !busy && !e.defaultPrevented && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !formTarget(e.target)) {
+        e.preventDefault();
+        confirm();
       } else if (e.key === "F7" && samples.length) {
         e.preventDefault();
         setIndex((i) => (i + (e.shiftKey ? samples.length - 1 : 1)) % samples.length);
@@ -81,21 +161,7 @@ export function ContextDrawer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, samples.length]);
-  const [selected, setSelected] = useState("");
-  const editable = !!onEdit;
-  useEffect(() => {
-    if (!editable) return;
-    const read = () => {
-      const selection = window.getSelection();
-      const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
-      const node = range?.commonAncestorContainer;
-      const origin = (node instanceof Element ? node : node?.parentElement)?.closest("[data-original]");
-      setSelected(origin && panel.current?.contains(origin) && range ? correctionText(range.toString(), title) : "");
-    };
-    document.addEventListener("selectionchange", read);
-    return () => document.removeEventListener("selectionchange", read);
-  }, [editable, title]);
+  });
   const count = total ?? samples.length;
   return (
     <aside
@@ -128,29 +194,15 @@ export function ContextDrawer({
       {children ?? (
         <>
           <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-ink-200 px-3 text-[12px] text-ink-600">
-            {selected && onEdit ? (
-                <button type="button" disabled={busy} title={selected}
-                  className="min-w-0 flex-1 truncate rounded border border-seal-200 bg-white px-2 py-1 text-[13px] text-seal-700 hover:bg-seal-50"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    window.getSelection()?.removeAllRanges();
-                    onEdit(selected);
-                  }}>
-                  改为替换“{selected}”
-                </button>
-            ) : (
-              <>
-                <span className="min-w-0 flex-1 truncate" aria-live="polite">
-                  {loading ? "核对中…" : error ? "核对失败" : `共出现 ${count} 处`}{samples.length ? `（第 ${index + 1}/${samples.length} 处）` : ""}
-                </span>
-                <button type="button" disabled={!samples.length} onClick={() => setIndex((i) => (i + samples.length - 1) % samples.length)} title="上一处 (Shift+F7)" aria-label="上一处 (Shift+F7)" className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-ink-100 disabled:opacity-40">
-                  <Icon name="chevronUp" className="h-4 w-4" />
-                </button>
-                <button type="button" disabled={!samples.length} onClick={() => setIndex((i) => (i + 1) % samples.length)} title="下一处 (F7)" aria-label="下一处 (F7)" className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-ink-100 disabled:opacity-40">
-                  <Icon name="chevronDown" className="h-4 w-4" />
-                </button>
-              </>
-            )}
+            <span className="min-w-0 flex-1 truncate" aria-live="polite">
+              {loading ? "核对中…" : error ? "核对失败" : `共出现 ${count} 处`}{samples.length ? `（第 ${index + 1}/${samples.length} 处）` : ""}
+            </span>
+            <button type="button" disabled={!samples.length} onClick={() => setIndex((i) => (i + samples.length - 1) % samples.length)} title="上一处 (Shift+F7)" aria-label="上一处 (Shift+F7)" className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-ink-100 disabled:opacity-40">
+              <Icon name="chevronUp" className="h-4 w-4" />
+            </button>
+            <button type="button" disabled={!samples.length} onClick={() => setIndex((i) => (i + 1) % samples.length)} title="下一处 (F7)" aria-label="下一处 (F7)" className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-ink-100 disabled:opacity-40">
+              <Icon name="chevronDown" className="h-4 w-4" />
+            </button>
             {onToggle && (
               <label className="ml-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-700">
                 <input type="checkbox" className="h-4 w-4 accent-ink-800" checked={!!checked} onChange={(e) => onToggle(e.target.checked)} />
@@ -158,7 +210,45 @@ export function ContextDrawer({
               </label>
             )}
           </div>
-          <ol className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3" data-selectable="true">
+          {onEdit && (
+            // 占位隐藏（invisible）而非移除：避免列表上移，让已记下的选区坐标失效。
+            <p
+              key={flashHint || 0}
+              data-drag-hint
+              className={`flex h-8 shrink-0 items-center border-b border-ink-200 px-3 text-[12px] text-ink-600 ${busy || word ? "invisible" : ""} ${flashHint ? "vd-flash" : ""}`}
+            >
+              多截少截？在原文里拖选正确的词
+            </p>
+          )}
+          <ol ref={list} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto p-3" data-selectable="true">
+            {pick && (
+              <li
+                ref={bar}
+                data-pick={word ? "valid" : "invalid"}
+                role="status"
+                onMouseDown={(e) => e.preventDefault()}
+                style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
+                className="absolute z-10 flex h-8 max-w-[calc(100%-16px)] select-none items-center gap-2 whitespace-nowrap rounded-sm border border-ink-300 bg-white px-2 text-[13px] text-ink-800 shadow-[0_4px_14px_-6px_rgb(29_27_24/0.35)]"
+              >
+                {word ? (
+                  <>
+                    <span className="min-w-0 truncate" title={`${title} → ${word}`}>
+                      <del className="text-ink-500 decoration-ink-400">{title}</del>
+                      <span className="mx-1 text-ink-300" aria-hidden="true">→</span>
+                      <b className="font-semibold text-ink-900">{word}</b>
+                    </span>
+                    <button type="button" onClick={confirm} title="确认改词（Enter）" className="h-6 shrink-0 rounded-sm border border-seal-700 bg-white px-2 text-[12px] font-medium text-seal-700 hover:bg-seal-50">
+                      确认改词
+                    </button>
+                    <button type="button" onClick={clearPick} title="取消（Esc）" className="h-6 shrink-0 rounded-sm px-1.5 text-[12px] text-ink-600 hover:bg-ink-100 hover:text-ink-900">
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[12px] text-ink-500">请在同一条原文里拖选</span>
+                )}
+              </li>
+            )}
             {loading && (
               <li className="flex items-center gap-2 text-[13px] text-ink-500">
                 <Spinner /> 正在读取上下文…

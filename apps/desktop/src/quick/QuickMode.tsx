@@ -28,7 +28,7 @@ import { ActionBar } from "../work/ActionBar.tsx";
 import { BatchSummary, FullTextButton, ReviewBanner } from "../work/BatchSummary.tsx";
 import { ErrorBar } from "../work/ErrorBar.tsx";
 import { PlanMergeDialog } from "../work/PlanMergeDialog.tsx";
-import { addTerm, editTerm, keepReview, mergedNotice, mergedTarget } from "../work/planEdits.ts";
+import { addTerm, editTerm, keepReview, mergedNotice, mergedTarget, renamedNotice, termKey } from "../work/planEdits.ts";
 import { columnTables, numericPlan } from "../lib/numeric.ts";
 import { NumericColumns, NumericControls, useNumeric } from "../work/numeric.tsx";
 import { reviewPlan, useMaskPlan } from "../work/useMaskPlan.ts";
@@ -621,9 +621,16 @@ function QuickMaskView({
         void ctx.check(merged.original, merged.key);
         return;
       }
-      // 改的是抽屉里正看着的词：全称改名后实体不变，抽屉跟到新词；其余情况收起抽屉。
-      if (from && openKey === from.key && !(from.entityId && from.form === "Full")) ctx.close();
-      void ctx.check(original, from && openKey === from.key && from.entityId && from.form === "Full" ? `${from.entityId}:${original}` : undefined);
+      // 改词成功（全称或其他写法）：抽屉跟到新词，摘要定位并高亮新行，轻提示改成了什么。
+      const key = next && termKey(next, original);
+      if (key) {
+        toast("ok", renamedNotice(original));
+        setReveal({ key, n: Date.now() });
+        void ctx.check(original, key);
+        return;
+      }
+      if (from && openKey === from.key) ctx.close();
+      void ctx.check(original);
     } catch (e) {
       editFailed(e);
     }
@@ -826,6 +833,7 @@ function QuickMaskView({
             onToggle={openRow.checkable === false ? undefined : (on) => toggle(openRow, on)}
             {...ctx.drawer}
             onMore={() => void ctx.more(openRow.original)}
+            flashHint={ctx.hint}
             busy={plan.busy || exporting}
             onClose={ctx.close}
             onAlways={(a) => void always(openRow, a)}
@@ -907,6 +915,14 @@ function QuickMaskView({
             setEditing(null);
           }}
           onAdd={(kind, original) => void saveTerm(editing, kind, original)}
+          onDrag={
+            editing
+              ? () => {
+                  setEditing(null);
+                  ctx.drag(editing);
+                }
+              : undefined
+          }
         />
       )}
       {merging?.entityId && (

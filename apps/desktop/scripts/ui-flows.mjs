@@ -364,11 +364,11 @@ async function editTerm(from, to, kind, inDrawer = false) {
   await clickText("保存修改");
 }
 
-async function selectTerm(word) {
-  await waitFor(`!!document.querySelector('${drawer} [data-original] mark')`, "上下文");
+/** 用真实鼠标事件在 el（表达式）文字里从 word 首字拖到末字。 */
+async function dragWord(el, word) {
   const [start, end] = await js(`(() => {
-    const el = document.querySelector('${drawer} [data-original]');
-    const i = el.textContent.indexOf('${word}');
+    const el = ${el};
+    const i = el.textContent.indexOf(${JSON.stringify(word)});
     const at = (n, right) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
@@ -381,18 +381,36 @@ async function selectTerm(word) {
         return { x: right ? r.right - 1 : r.left + 1, y: r.top + r.height/2 };
       }
     };
-    return [at(i, false), at(i+'${word}'.length-1, true)];
+    return [at(i, false), at(i + ${JSON.stringify(word)}.length - 1, true)];
   })()`);
   const mouse = (type, point, buttons) => cdp("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1 });
   await mouse("mousePressed", start, 1);
   await mouse("mouseMoved", end, 1);
   await mouse("mouseReleased", end, 0);
-  await waitFor(text(`改为替换“${word}”`), "划选按钮");
-  assert(await js(`[document.documentElement, document.querySelector('${drawer}'), document.querySelector('${drawer} ol')].every(el => el.scrollWidth <= el.clientWidth && (el.tagName === 'OL' || el.scrollHeight <= el.clientHeight))`), "880×600 上下文溢出");
+}
+const pickBar = `document.querySelector('${drawer} [data-pick]')`;
+/** 在抽屉第一条原文里拖选 word，等就地浮条出现并核对位置：贴选区下方 6px 或翻到上方，左右不出列表，计数栏不变形。 */
+async function pickTerm(word) {
+  await waitFor(`!!document.querySelector('${drawer} [data-original] mark')`, "上下文");
+  await dragWord(`document.querySelector('${drawer} [data-original]')`, word);
+  await waitFor(`${pickBar}?.dataset.pick === 'valid' && ${pickBar}.querySelector('b')?.textContent === ${JSON.stringify(word)}`, "就地浮条");
+  const geo = await js(`(() => {
+    const s = getSelection().getRangeAt(0).getBoundingClientRect();
+    const b = ${pickBar}.getBoundingClientRect();
+    const ol = document.querySelector('${drawer} ol').getBoundingClientRect();
+    return { below: b.top - s.bottom, above: s.top - b.bottom, inside: b.left >= ol.left && b.right <= ol.right };
+  })()`);
+  assert((Math.abs(geo.below - 6) < 1.5 || Math.abs(geo.above - 6) < 1.5) && geo.inside, `浮条应贴选区 6px 且不出列表：${JSON.stringify(geo)}`);
+  assert(await js(`document.querySelector('${drawer} [aria-live="polite"]').textContent.startsWith('共出现') && getComputedStyle(document.querySelector('${drawer} [data-drag-hint]')).visibility === 'hidden'`), "计数栏应保持稳态，提示行占位隐藏");
+  assert(await js(`[document.documentElement, document.querySelector('${drawer}'), document.querySelector('${drawer} ol')].every(el => el.scrollWidth <= el.clientWidth && (el.tagName === 'OL' || el.scrollHeight <= el.clientHeight))`), "上下文溢出");
+}
+async function selectTerm(word) {
+  await pickTerm(word);
   const action = await js(`(() => {
-    const r = document.querySelector('${drawer} button[title="${word}"]').getBoundingClientRect();
+    const r = [...${pickBar}.querySelectorAll('button')].find(b => b.textContent === '确认改词').getBoundingClientRect();
     return { x: r.left + r.width/2, y: r.top + r.height/2 };
   })()`);
+  const mouse = (type, point, buttons) => cdp("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1 });
   await mouse("mousePressed", action, 1);
   await mouse("mouseReleased", action, 0);
   await waitFor(`${row(word)}?.getAttribute('aria-current') === 'true' && !!document.querySelector('${drawer} [data-original] mark')`, "切换到新词");
@@ -705,6 +723,54 @@ await flow("极速改词（MaskPlan）：全称原号改名、简称跟随且代
   await waitFor(text("已导出 1 份"), "极速导出");
   const [req] = await calls("quick_export_masked");
   assert(req.planVersion === (await planVersion(req.quickSessionId)), "导出应带改词后的计划版本");
+});
+
+await flow("原文拖选修正引导：点行直开原文、常驻提示、就地浮条、无效选区灰字、Esc 两层、弹窗导流、Enter 确认非全称改词并跟进新词", async () => {
+  await open("ai=1");
+  await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
+  await waitFor(`!!${row("虚拟人甲")}`, "摘要");
+  assert(await js(`${row("虚拟人甲")}.querySelector('button[aria-label="看原文 虚拟人甲"]').title === '查看原文，可拖选修正'`), "「看原文」悬停应提示可拖选修正");
+  // 点词条文字直开原文；状态标签与勾选框不触发。
+  await js(`${row("星屿")}.querySelector('[data-tag]').click()`);
+  assert(await js(`!document.querySelector('${drawer}')`), "点状态标签不应打开原文");
+  await js(`${row("虚拟人甲")}.querySelector('span').click()`);
+  await waitFor(`document.querySelector('${drawer} p[title]')?.title === '虚拟人甲' && !!document.querySelector('${drawer} [data-original] mark')`, "点词条直开原文");
+  const hint = `document.querySelector('${drawer} [data-drag-hint]')`;
+  assert(await js(`${hint}.textContent === '多截少截？在原文里拖选正确的词' && getComputedStyle(${hint}).visibility === 'visible'`), "可改词时应常驻拖选提示");
+  const reads = (await calls("quick_get_context_samples")).length;
+  await js(`${row("虚拟人甲")}.click()`);
+  await sleep(150);
+  assert((await calls("quick_get_context_samples")).length === reads && (await js(`!document.querySelector('${drawer}').textContent.includes('正在读取上下文')`)), "点已打开的同一词不应重新读取");
+  // 落在「脱敏后」行：灰字提示，不静默。
+  await dragWord(`document.querySelector('${drawer} li p:nth-of-type(3)')`, "签订本合成协议");
+  await waitFor(`${pickBar}?.dataset.pick === 'invalid' && ${pickBar}.textContent === '请在同一条原文里拖选'`, "无效选区灰字");
+  await key("Escape", 0, "Escape", 27);
+  await waitFor(`!${pickBar} && getSelection().isCollapsed`, "第一次 Esc 收起选区");
+  assert(await js(`!!document.querySelector('${drawer}')`), "第一次 Esc 不应关抽屉");
+  await key("Escape", 0, "Escape", 27);
+  await waitFor(`!document.querySelector('${drawer}')`, "第二次 Esc 关抽屉");
+  // 「改词」弹窗导流：只在改已有且有命中的词时出现。
+  await clickText("补充词条");
+  await waitFor(`!!document.querySelector('[role="dialog"] input')`, "补充弹窗");
+  assert(await js(`!document.querySelector('[role="dialog"] [data-drag-entry]')`), "手动补充不应出现「去原文拖选」");
+  await clickText("取消", '[role="dialog"] button');
+  await js(`${row("虚拟人甲")}.querySelector('button[aria-label="改词 虚拟人甲"]').click()`);
+  await waitFor(`document.querySelector('[role="dialog"] [data-drag-entry]')?.textContent.includes('只是多截或少截几个字？')`, "弹窗导流");
+  await clickText("去原文拖选", '[role="dialog"] button');
+  await waitFor(`!document.querySelector('[role="dialog"]') && document.querySelector('${drawer} p[title]')?.title === '虚拟人甲' && ${hint}?.classList.contains('vd-flash')`, "关弹窗、开抽屉并轻闪提示");
+  await key("Escape", 0, "Escape", 27);
+  await waitFor(`!document.querySelector('${drawer}')`, "关抽屉");
+  // 非全称（简称）拖选改词：Enter 确认，抽屉跟到新词、新行高亮并轻提示。
+  await js(`${row("星屿")}.querySelector('span').click()`);
+  await waitFor(`document.querySelector('${drawer} p[title]')?.title === '星屿'`, "简称抽屉");
+  await pickTerm("星屿零号");
+  assert(await js(`${pickBar}.querySelector('del').textContent === '星屿'`), "浮条应显示 旧词 → 新词");
+  await key("Enter", 0, "Enter", 13);
+  await waitFor(text("已改为“星屿零号”"), "改词轻提示");
+  await waitFor(`document.querySelector('${drawer} p[title]')?.title === '星屿零号' && ${row("星屿零号")}?.getAttribute('aria-current') === 'true'`, "抽屉跟到新词");
+  // 「星屿」是未确认的短简称（未勾选），只补录新词、不需再取消原词。
+  const edits = await planEdits();
+  assert(edits.length === 1 && edits[0].action === "add_term" && edits[0].original === "星屿零号", `简称改词应补录新词：${JSON.stringify(edits)}`);
 });
 
 await flow("项目改词与补录只进本批计划、导出成功后才写入项目；全局黑名单词不能取消也不能改词", async () => {

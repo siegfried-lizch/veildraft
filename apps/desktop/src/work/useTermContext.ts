@@ -62,7 +62,23 @@ export function useTermContext(mode: "project" | "quick", session: string) {
     if (n === undefined) return r;
     return typeof n === "number" ? { ...r, count: n } : { ...r, checking: n };
   };
-  const open = (r: SummaryRow) => void check(r.original, r.key);
+  /** 已打开同一词（且没报错）时不重新拉取，避免闪出「正在读取上下文…」。 */
+  const open = (r: SummaryRow) => {
+    if (active.current === r.key && !drawer.error) return;
+    void check(r.original, r.key);
+  };
+  /** 抽屉提示行轻闪信号：递增值，1.6 秒后归零，下次打开抽屉不再重放。 */
+  const [hint, setHint] = useState(0);
+  useEffect(() => {
+    if (!hint) return;
+    const t = setTimeout(() => setHint(0), 1600);
+    return () => clearTimeout(t);
+  }, [hint]);
+  /** 「改词」弹窗里的「去原文拖选」：打开（或保持）该词的原文抽屉，并轻闪拖选提示。 */
+  const drag = (r: SummaryRow) => {
+    open(r);
+    setHint((n) => n + 1);
+  };
   /** 抽屉里「再看 N 处」：按 offset 续取下一页上下文，追加到当前列表。 */
   const more = async (original: string) => {
     const key = active.current;
@@ -79,5 +95,5 @@ export function useTermContext(mode: "project" | "quick", session: string) {
       toast("block", toCommandError(e).message);
     }
   };
-  return { check, counts, counted, openKey, open, close, drawer, more };
+  return { check, counts, counted, openKey, open, close, drawer, more, hint, drag };
 }

@@ -344,3 +344,48 @@ export function correctionText(raw: string, current: string): string {
   const word = raw.trim();
   return word !== current && !/[\p{Cc}\u2028\u2029]/u.test(raw) && /[\p{L}\p{N}]/u.test(word) ? word : "";
 }
+
+/** 原文抽屉里的一次拖选：同一条原文里的有效新词，或跨片段 / 落在「脱敏后」行的无效选区。 */
+export type Correction = { word: string } | { invalid: true };
+
+/**
+ * 判定拖选结果。inOriginal：选区整段落在同一条原文（`[data-original]`）里。
+ * 没选到文字、或只选中当前词本身时返回 null（不弹浮条）。
+ */
+export function correctionOf(raw: string, current: string, inOriginal: boolean): Correction | null {
+  if (!/[\p{L}\p{N}]/u.test(raw)) return null;
+  if (!inOriginal) return { invalid: true };
+  const word = correctionText(raw, current);
+  if (word) return { word };
+  return raw.trim() === current ? null : { invalid: true };
+}
+
+/** 列表内容坐标里的一行选区矩形（相对 `<ol>` 内容左上角，已计入滚动）。 */
+export interface LineBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * 选区浮条位置（内容坐标）。默认贴在选区末行下方 gap；可视区下方放不下且上方放得下时，翻到首行上方。
+ * 水平以所贴那一行的中点居中，再夹紧在列表宽度内（两侧各留 inset）。浮条只在选区上下方，绝不压住选中文字。
+ * view：列表内容宽度与当前可视的纵向范围（scrollTop 起止）。
+ */
+export function barPlacement(
+  first: LineBox,
+  last: LineBox,
+  bar: { width: number; height: number },
+  view: { width: number; top: number; bottom: number },
+  gap = 6,
+  inset = 8,
+): { left: number; top: number; above: boolean } {
+  const below = last.bottom + gap;
+  const aboveTop = first.top - gap - bar.height;
+  const above = below + bar.height > view.bottom && aboveTop >= view.top;
+  const line = above ? first : last;
+  const max = view.width - inset - bar.width;
+  const left = Math.max(inset, Math.min((line.left + line.right) / 2 - bar.width / 2, max));
+  return { left, top: above ? aboveTop : below, above };
+}

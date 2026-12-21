@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DetectedCandidateDto, MaskPlanDto, PlanTermDto } from "../api/types.ts";
-import { correctionText, batchTitle, expiryLabel, groupRows, hasLabel, hintRows, keptRegions, regionConflicts, regionHint, planRows, regionInKeptPublic, rowFromCandidate, sliceHighlight, summaryTotal, whenLabel } from "./quick.ts";
+import { renamedNotice, termKey } from "../work/planEdits.ts";
+import { barPlacement, correctionOf, correctionText, batchTitle, expiryLabel, groupRows, hasLabel, hintRows, keptRegions, regionConflicts, regionHint, planRows, regionInKeptPublic, rowFromCandidate, sliceHighlight, summaryTotal, whenLabel } from "./quick.ts";
 
 const term = (original: string, extra: Partial<PlanTermDto> = {}): PlanTermDto => ({
   original,
@@ -187,4 +188,59 @@ test("地区名全选：冲突按 NFKC 去空白匹配，已手动勾选的机�
   assert.deepEqual(regionConflicts(rows.filter((r) => !r.isRegion), () => false), []);
   assert.equal(regionHint(["星棠省"]), "含「星棠省」");
   assert.equal(regionHint(["星棠省", "合成市", "云岫区"]), "含「星棠省」、「合成市」等");
+});
+
+test("拖选判定：同一条原文里的新词有效，跨片段或落在「脱敏后」行无效，没选到字或只选中原词不弹", () => {
+  assert.deepEqual(correctionOf("某某科技有限公司", "某某科技", true), { word: "某某科技有限公司" });
+  assert.deepEqual(correctionOf(" 某某 ", "某某科技", true), { word: "某某" });
+  assert.deepEqual(correctionOf("某某科技有限公司\n乙方", "某某科技", false), { invalid: true });
+  assert.deepEqual(correctionOf("[公司A]", "某某科技", false), { invalid: true });
+  // 同一条原文里选到换行等控制字符：提示重新拖选，不静默。
+  assert.deepEqual(correctionOf("某某\n科技", "某某科技", true), { invalid: true });
+  assert.equal(correctionOf("某某科技", "某某科技", true), null);
+  assert.equal(correctionOf("，。 ", "某某科技", true), null);
+  assert.equal(correctionOf("", "某某科技", false), null);
+});
+
+const line = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+const BAR = { width: 200, height: 32 };
+
+test("浮条默认贴在选区末行下方 6px，水平居中于末行", () => {
+  const p = barPlacement(line(100, 40, 160, 60), line(40, 60, 120, 80), BAR, { width: 356, top: 0, bottom: 500 });
+  assert.deepEqual(p, { left: 8, top: 86, above: false });
+  const q = barPlacement(line(120, 40, 200, 60), line(120, 40, 200, 60), BAR, { width: 356, top: 0, bottom: 500 });
+  assert.deepEqual(q, { left: 60, top: 66, above: false });
+});
+
+test("下方放不下时翻到选区首行上方；上方也放不下时仍放下方", () => {
+  // 可视区 [200, 400]：末行底 380，下方 386+32 超出，首行顶 340 上方放得下。
+  const up = barPlacement(line(100, 340, 180, 360), line(60, 360, 140, 380), BAR, { width: 356, top: 200, bottom: 400 });
+  assert.deepEqual(up, { left: 40, top: 302, above: true });
+  // 浮条底边恰好贴可视区底边仍算放得下。
+  assert.equal(barPlacement(line(0, 300, 50, 320), line(0, 342, 50, 362), BAR, { width: 356, top: 0, bottom: 400 }).above, false);
+  // 选区贴着可视区顶部且底部也放不下：不越过顶部，留在下方。
+  const tight = barPlacement(line(100, 210, 180, 230), line(60, 350, 140, 380), BAR, { width: 356, top: 200, bottom: 400 });
+  assert.equal(tight.above, false);
+  assert.equal(tight.top, 386);
+});
+
+test("浮条左右夹紧在列表宽度内，不越出两侧", () => {
+  const view = { width: 356, top: 0, bottom: 500 };
+  assert.equal(barPlacement(line(0, 0, 10, 20), line(0, 0, 10, 20), BAR, view).left, 8);
+  assert.equal(barPlacement(line(330, 0, 350, 20), line(330, 0, 350, 20), BAR, view).left, 356 - 8 - 200);
+  // 浮条比列表还宽时贴左边留白，不出现负坐标。
+  assert.equal(barPlacement(line(100, 0, 120, 20), line(100, 0, 120, 20), { width: 400, height: 32 }, view).left, 8);
+});
+
+test("改词后按新词定位摘要行；零命中的新词不给行键", () => {
+  const next = plan([
+    ent("e1", "Company", "某某科技", [term("某某科技", { selected: false })]),
+    ent("e2", "Company", "某某科技有限公司", [term("某某科技有限公司")]),
+    ent("e3", "Company", "空词", [term("空词", { occurrenceCount: 0, samples: [] })]),
+  ]);
+  assert.equal(termKey(next, "某某科技有限公司"), "e2:某某科技有限公司");
+  assert.equal(termKey(next, "某某科技"), "e1:某某科技");
+  assert.equal(termKey(next, "空词"), null);
+  assert.equal(termKey(next, "不存在"), null);
+  assert.equal(renamedNotice("某某科技有限公司"), "已改为“某某科技有限公司”");
 });

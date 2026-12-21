@@ -31,6 +31,19 @@ export function mergedTarget(plan: MaskPlanDto): { key: string; original: string
   return { key: `${m.entityId}:${original}`, original };
 }
 
+/**
+ * 改词后新词所在摘要行的键（`实体:原词`）。同名词条有多个时取已勾选的那条；计划里没有或零命中返回 null。
+ */
+export function termKey(plan: MaskPlanDto, original: string): string | null {
+  // 与 planRows 同口径：零命中的词不进摘要，没有可定位的行。
+  const hits = plan.entities.flatMap((e) => e.terms.filter((t) => t.original === original && ((t.occurrenceCount ?? t.samples.length) > 0 || t.samples.length > 0)).map((t) => ({ e, t })));
+  const hit = hits.find((x) => x.t.selected || x.t.mandatory) ?? hits[0];
+  return hit ? `${hit.e.entityId}:${original}` : null;
+}
+
+/** 改词成功（未自动合并）的轻提示。 */
+export const renamedNotice = (original: string) => `已改为“${original}”`;
+
 /** 合并后的轻提示原文（不打断，不报错）。 */
 export const mergedNotice = (original: string) => `已取消误抓词，并合并到已有词条“${original}”`;
 

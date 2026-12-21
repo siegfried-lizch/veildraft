@@ -222,7 +222,11 @@ export function BatchSummary({
         aria-current={activeKey === r.key ? "true" : undefined}
         aria-label={`${r.original}，${on ? `替换为 ${r.tag ?? "自动分配代号"}` : "保留原文"}，${frequency}${status ? `，${status.text}` : ""}`}
         onKeyDown={(e) => onKey(e, r)}
-        className={`group mx-3 flex h-9 shrink-0 items-center gap-2 border-b border-dotted border-ink-300 px-1.5 text-[14px] ${
+        // 点行内词条、代号或空白处直接开原文；勾选框、按钮、菜单与状态标签各管各的。
+        onClick={(e) => {
+          if (!(e.target as Element).closest("input, button, label, [role=menu], [data-tag]")) onOpen(r);
+        }}
+        className={`group mx-3 flex h-9 cursor-pointer shrink-0 items-center gap-2 border-b border-dotted border-ink-300 px-1.5 text-[14px] ${
           activeKey === r.key ? "bg-seal-50" : waiting || (r.fromReview && on) ? "bg-amber-50" : "hover:bg-ink-50"
         } ${flash === r.key ? "vd-flash" : ""}`}
       >
@@ -266,7 +270,7 @@ export function BatchSummary({
             改词
           </RowButton>
         )}
-        <RowButton onClick={() => onOpen(r)} label={`看原文 ${r.original}`}>
+        <RowButton onClick={() => onOpen(r)} label={`看原文 ${r.original}`} title="查看原文，可拖选修正">
           看原文
         </RowButton>
         {menu && <MenuButton label={`${r.original} 的更多操作`} items={menu(r)} className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100" />}
@@ -439,12 +443,13 @@ function GroupHead({ label, note, count, shown, onToggle, children }: { label: s
   );
 }
 
-function RowButton({ children, onClick, label, disabled }: { children: ReactNode; onClick: () => void; label: string; disabled?: boolean }) {
+function RowButton({ children, onClick, label, disabled, title }: { children: ReactNode; onClick: () => void; label: string; disabled?: boolean; title?: string }) {
   return (
     <button
       type="button"
       tabIndex={-1}
       aria-label={label}
+      title={title}
       disabled={disabled}
       onClick={onClick}
       className="h-6 shrink-0 whitespace-nowrap rounded-sm px-1.5 text-[12px] text-ink-600 underline decoration-ink-300 underline-offset-4 hover:bg-ink-100 hover:text-ink-900 hover:decoration-ink-700 disabled:cursor-not-allowed disabled:text-ink-300 disabled:no-underline"
@@ -458,6 +463,7 @@ function Tag({ tone, children, title }: { tone: "amber" | "slate"; children: Rea
   return (
     <span
       title={title}
+      data-tag
       className={`shrink-0 whitespace-nowrap rounded-sm border px-1.5 text-[12px] leading-[18px] ${tone === "amber" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-ink-200 text-ink-600"}`}
     >
       {children}
