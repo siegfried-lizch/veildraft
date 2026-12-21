@@ -108,7 +108,7 @@ test("报错与提示里点名的界面入口真实存在", () => {
 });
 
 test("后端全部错误码与阻断原因都有前端动作", () => {
-  const codes = [...read(join(REPO, "apps/desktop/src-tauri/src/error.rs")).matchAll(/#\[serde\(rename = "(ERR_[A-Z_]+)"\)\]/g)].map((m) => m[1]);
+  const codes = [...read(join(REPO, "crates/veildraft-app/src/error.rs")).matchAll(/#\[serde\(rename = "(ERR_[A-Z_]+)"\)\]/g)].map((m) => m[1]);
   assert.ok(codes.length > 30);
   assert.deepEqual(codes.filter((c) => !(c in ERROR_ACTION)), [], "新增后端错误码，请在 lib/errors.ts 的 ERROR_ACTION 里给出前端动作");
   const fault = read(join(REPO, "crates/veildraft-core/src/fault.rs"));

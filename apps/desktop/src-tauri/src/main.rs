@@ -1,14 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-mod doc;
-mod dto;
-mod error;
+mod clipboard;
+use veildraft_app::{doc, dto, error, project, settings, state};
 #[cfg(test)]
 mod flow_tests;
-mod project;
-mod settings;
-mod state;
 #[cfg(test)]
 mod workflow_tests;
 use doc::quick;
@@ -24,13 +20,21 @@ use veildraft_core::storage;
 use error::{CmdResult, Code, CommandError};
 use state::{AppState, Boot, DropEventDto, ProgressDto, StorageMode, lock};
 
+fn sink<T: serde::Serialize + Send + Sync + 'static>(
+    channel: Channel<T>,
+) -> veildraft_app::Channel<T> {
+    std::sync::Arc::new(move |event| {
+        let _ = channel.send(event);
+    })
+}
+
 #[tauri::command(async)]
 fn app_scan_folder(
     state: State<'_, AppState>,
     request: doc::FolderRequest,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    doc::scan_folder(&state, request, Some(&on_progress))
+    doc::scan_folder(&state, request, Some(&sink(on_progress)))
 }
 #[tauri::command(async)]
 fn vault_export_pack(
@@ -38,7 +42,7 @@ fn vault_export_pack(
     request: project::ExportPack,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    project::export_pack(&state, request, Some(&on_progress))
+    project::export_pack(&state, request, Some(&sink(on_progress)))
 }
 #[tauri::command(async)]
 fn vault_inspect_pack(
@@ -46,7 +50,7 @@ fn vault_inspect_pack(
     request: project::InspectPack,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    project::inspect_pack(&state, request, Some(&on_progress))
+    project::inspect_pack(&state, request, Some(&sink(on_progress)))
 }
 #[tauri::command(async)]
 fn vault_import_pack(state: State<'_, AppState>, request: project::ImportPack) -> CmdResult<Value> {
@@ -59,7 +63,7 @@ fn doc_export_audit_report(
     webview: tauri::Webview,
     on_progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> CmdResult<Value> {
-    request.on_progress = on_progress.map(|id| id.channel_on(webview));
+    request.on_progress = on_progress.map(|id| sink(id.channel_on(webview)));
     doc::audit(&state, request, false)
 }
 #[tauri::command(async)]
@@ -69,7 +73,7 @@ fn quick_export_audit_report(
     webview: tauri::Webview,
     on_progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> CmdResult<Value> {
-    request.on_progress = on_progress.map(|id| id.channel_on(webview));
+    request.on_progress = on_progress.map(|id| sink(id.channel_on(webview)));
     doc::audit(&state, request, true)
 }
 fn local_page(url: &Url) -> bool {
@@ -202,7 +206,7 @@ async fn app_pick_folder(window: WebviewWindow) -> CmdResult<Option<String>> {
 /// 拖入文件只在用户松手时把路径交给界面。
 #[tauri::command]
 fn app_watch_file_drops(state: State<'_, AppState>, on_drop: Channel<DropEventDto>) {
-    *lock(&state.drops) = Some(on_drop);
+    *lock(&state.drops) = Some(sink(on_drop));
 }
 
 fn forward_file_drop(state: &AppState, e: &DragDropEvent) {
@@ -224,13 +228,13 @@ fn forward_file_drop(state: &AppState, e: &DragDropEvent) {
         },
         _ => return,
     };
-    let _ = channel.send(payload);
+    channel(payload);
 }
 
 /// 公用电脑内存模式下关闭被拦截时，经此通道把原因交给界面弹出关闭提醒。
 #[tauri::command]
 fn app_watch_close_blocked(state: State<'_, AppState>, on_blocked: Channel<CommandError>) {
-    *lock(&state.close_blocked) = Some(on_blocked);
+    *lock(&state.close_blocked) = Some(sink(on_blocked));
 }
 
 #[tauri::command]
@@ -242,7 +246,7 @@ fn app_quit(app: AppHandle) {
 fn allow_close(app: &AppHandle) -> bool {
     if let Err(e) = quick::close(&app.state::<AppState>()) {
         if let Some(channel) = lock(&app.state::<AppState>().close_blocked).as_ref() {
-            let _ = channel.send(e);
+            channel(e);
         }
         return false;
     }
@@ -378,7 +382,7 @@ fn doc_inspect_files(
     request: doc::DocInspectRequest,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<doc::DocInspectResponse> {
-    doc::doc_inspect_files(&state, request, Some(&on_progress))
+    doc::doc_inspect_files(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -395,7 +399,7 @@ fn doc_export_masked(
     request: doc::DocExportMaskedRequest,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<doc::DocExportMaskedResponse> {
-    doc::doc_export_masked(&state, request, Some(&on_progress))
+    doc::doc_export_masked(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -412,7 +416,7 @@ fn doc_preview_restore(
     request: doc::DocPreviewRestoreRequest,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<doc::DocPreviewRestoreResponse> {
-    doc::doc_preview_restore(&state, request, Some(&on_progress))
+    doc::doc_preview_restore(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -443,12 +447,12 @@ fn text_restore_inline(
 
 #[tauri::command(async)]
 fn clipboard_read_text() -> CmdResult<Value> {
-    doc::clipboard_read_text()
+    clipboard::clipboard_read_text()
 }
 
 #[tauri::command(async)]
-fn clipboard_write_text(request: doc::ClipboardWriteRequest) -> CmdResult<Value> {
-    doc::clipboard_write_text(request)
+fn clipboard_write_text(request: clipboard::ClipboardWriteRequest) -> CmdResult<Value> {
+    clipboard::clipboard_write_text(request)
 }
 
 #[tauri::command]
@@ -463,7 +467,7 @@ fn quick_inspect_input(
     request: quick::Inspect,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    quick::inspect(&state, request, Some(&on_progress))
+    quick::inspect(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -493,7 +497,7 @@ fn quick_export_masked(
         &state,
         request,
         app.path().document_dir().ok(),
-        Some(&on_progress),
+        Some(&sink(on_progress)),
     )
 }
 
@@ -508,7 +512,7 @@ fn quick_preview_restore(
     request: quick::Preview,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    quick::preview(&state, request, Some(&on_progress))
+    quick::preview(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -935,7 +939,7 @@ fn doc_inspect_text(
     request: doc::InspectText,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<doc::DocInspectResponse> {
-    doc::inspect_text(&state, request, Some(&on_progress))
+    doc::inspect_text(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]
@@ -944,7 +948,7 @@ fn doc_export_masked_text(
     request: doc::DocExportMaskedRequest,
     on_progress: Channel<ProgressDto>,
 ) -> CmdResult<Value> {
-    doc::export_text(&state, request, Some(&on_progress))
+    doc::export_text(&state, request, Some(&sink(on_progress)))
 }
 
 #[tauri::command(async)]

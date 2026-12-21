@@ -76,8 +76,8 @@ pub struct NoticesDto {
 
 pub fn app_read_notices() -> NoticesDto {
     NoticesDto {
-        license_text: include_str!("../../../../LICENSE"),
-        third_party_notices_text: include_str!("../../../../THIRD_PARTY_NOTICES"),
+        license_text: include_str!("../../../LICENSE"),
+        third_party_notices_text: include_str!("../../../THIRD_PARTY_NOTICES"),
     }
 }
 

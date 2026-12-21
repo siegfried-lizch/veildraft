@@ -675,6 +675,9 @@ pub(super) fn check(
                 )?
             }
         }
+        #[cfg(not(feature = "pdf"))]
+        Format::Pdf => return Err(Error::Document),
+        #[cfg(feature = "pdf")]
         Format::Pdf => {
             pdf::verify_raster(data)?;
             if let Some(g) = &mut gate {

@@ -27,6 +27,11 @@ pub enum RecognitionMode {
 }
 use RecognitionMode::*;
 
+pub(crate) struct Mobile {
+    pub outbox: PathBuf,
+    pub settings: std::sync::Mutex<Settings>,
+    inventory: Inventory,
+}
 struct Inventory {
     dir: PathBuf,
     memory: Option<u64>,
@@ -60,6 +65,51 @@ impl Inventory {
         }
     }
 }
+pub(crate) fn init_mobile(
+    state: &mut AppState,
+    dir: Option<PathBuf>,
+    available: Option<u64>,
+    outbox: PathBuf,
+) -> CmdResult<()> {
+    let mut inv = Inventory {
+        dir: PathBuf::new(),
+        memory: None,
+        modes: vec![RuleOnly],
+    };
+    if let Some(dir) = dir
+        && available.is_none_or(|mb| mb >= 550)
+    {
+        inv.dir = if dir.ends_with("base-int8") {
+            dir.parent()
+                .ok_or_else(|| CommandError::new(Code::InvalidInput))?
+                .to_owned()
+        } else {
+            dir
+        };
+        if veildraft_ner::available(&inv.dir).contains(&Variant::Lite) {
+            inv.modes.push(LocalLite);
+        }
+    }
+    start(state, inv.resolve(LocalLite), &inv);
+    let mut settings = Settings {
+        memory_only_mode: true,
+        ..Default::default()
+    };
+    settings.set_mode(inv.resolve(LocalLite));
+    state.mobile = Some(Mobile {
+        outbox,
+        settings: std::sync::Mutex::new(settings),
+        inventory: inv,
+    });
+    Ok(())
+}
+fn inventory(state: &AppState) -> &Inventory {
+    match &state.mobile {
+        Some(m) => &m.inventory,
+        None => &INVENTORY,
+    }
+}
+
 static INVENTORY: LazyLock<Inventory> = LazyLock::new(|| {
     let dir = std::env::current_exe().ok().and_then(|exe| {
         let dir = exe.parent()?;
@@ -155,7 +205,7 @@ pub enum Ner {
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn configure(state: &AppState, mode: RecognitionMode) {
-    start(state, mode, &INVENTORY);
+    start(state, mode, inventory(state));
 }
 fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
     let slot = state.ner_status.clone();
@@ -211,7 +261,7 @@ pub const SUPPORTED_BADGES: &[&str] = &[
 ];
 pub fn status(state: &AppState) -> Value {
     loading(state);
-    describe(&lock(&state.ner_status), &INVENTORY)
+    describe(&lock(&state.ner_status), inventory(state))
 }
 fn describe(engine: &Ner, inventory: &Inventory) -> Value {
     let requested = match engine {

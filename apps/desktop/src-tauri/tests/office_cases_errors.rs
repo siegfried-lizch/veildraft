@@ -1,6 +1,6 @@
 //! 引用实际桌面错误翻译，不改二进制入口。
 #[allow(dead_code)]
-#[path = "../src/error.rs"]
+#[path = "../../../../crates/veildraft-app/src/error.rs"]
 mod error;
 use error::CommandError;
 use veildraft_core::Error;
@@ -108,10 +108,10 @@ mod guards {
     #[test]
     fn no_error_guessing_or_secondary_preview_registry() {
         for src in [
-            include_str!("../src/error.rs"),
-            include_str!("../src/doc.rs"),
-            include_str!("../src/doc/quick.rs"),
-            include_str!("../src/doc/plan.rs"),
+            include_str!("../../../../crates/veildraft-app/src/error.rs"),
+            include_str!("../../../../crates/veildraft-app/src/doc.rs"),
+            include_str!("../../../../crates/veildraft-app/src/doc/quick.rs"),
+            include_str!("../../../../crates/veildraft-app/src/doc/plan.rs"),
             include_str!("../../../../crates/veildraft-core/src/document/mod.rs"),
         ] {
             let compact = src.split_whitespace().collect::<String>();

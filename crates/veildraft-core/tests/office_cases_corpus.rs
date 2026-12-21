@@ -1,8 +1,10 @@
 //! 合成办公文档。每份独立项目，逐文件继续，绝不放行残留。
 #[path = "office_cases/corpus.rs"]
 mod support;
+#[cfg(feature = "pdf")]
 use std::path::Path;
 use support::*;
+#[cfg(feature = "pdf")]
 use veildraft_core::document::bind_pdfium;
 fn run(case: &Case, data: &[u8]) -> Result<(), String> {
     run_with(case, data, None)
@@ -24,10 +26,13 @@ fn manifest_matches_client_files() {
     }
     for (case, data) in samples {
         if case.file.ends_with(".pdf") {
-            let doc = lopdf::Document::load_mem(&data).unwrap();
-            let page = doc.get_pages()[&1];
-            assert!(!doc.get_page_images(page).unwrap().is_empty());
-            assert!(!doc.get_page_fonts(page).unwrap().is_empty());
+            #[cfg(feature = "pdf")]
+            {
+                let doc = lopdf::Document::load_mem(&data).unwrap();
+                let page = doc.get_pages()[&1];
+                assert!(!doc.get_page_images(page).unwrap().is_empty());
+                assert!(!doc.get_page_fonts(page).unwrap().is_empty());
+            }
         } else {
             let words: Vec<_> = case.terms.into_iter().chain(case.remove).collect();
             assert!(
@@ -40,6 +45,7 @@ fn manifest_matches_client_files() {
 }
 #[test]
 #[ignore = "需配套 PDFium，独立运行首轮导出与还原基线"]
+#[cfg(feature = "pdf")]
 fn office_corpus() {
     let cases = corpus();
     bind_pdfium(Path::new(

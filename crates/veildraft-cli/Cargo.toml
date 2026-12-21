@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-veildraft-core.workspace = true
+veildraft-core = { workspace = true, features = ["pdf"] }
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

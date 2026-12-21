@@ -84,11 +84,11 @@ fn project_word_drop_survives_create_lock_and_unlock() {
     .unwrap();
     // 与窗口根组件一致，只在打开项目之前订阅一次。
     let (tx, rx) = std::sync::mpsc::channel();
-    *lock(&s.drops) = Some(tauri::ipc::Channel::new(move |body| {
+    *lock(&s.drops) = Some(crate::sink(tauri::ipc::Channel::new(move |body| {
         tx.send(body.deserialize::<serde_json::Value>().unwrap())
             .unwrap();
         Ok(())
-    }));
+    })));
     let inspect_drop = || {
         crate::forward_file_drop(
             &s,

@@ -5312,10 +5312,8 @@ name = "veildraft"
 version = "1.0.0"
 dependencies = [
  "arboard",
- "physical-memory",
  "rfd",
  "roxmltree",
- "same-file",
  "serde",
  "serde_json",
  "sha2",
@@ -5323,6 +5321,21 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "unicode-normalization",
+ "veildraft-app",
+ "veildraft-core",
+ "veildraft-ner",
+ "zip",
+]
+
+[[package]]
+name = "veildraft-app"
+version = "1.0.0"
+dependencies = [
+ "physical-memory",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
  "veildraft-core",
  "veildraft-ner",
  "zeroize",
@@ -5372,10 +5385,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "veildraft-mobile"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+ "veildraft-app",
+ "zeroize",
+]
+
+[[package]]
 name = "veildraft-ner"
 version = "1.0.0"
 dependencies = [
  "ort",
+ "ort-sys",
  "proptest",
  "regex",
  "serde_json",

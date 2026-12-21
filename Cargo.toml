@@ -1,5 +1,5 @@
 [workspace]
-members = ["support/physical-memory", "support/user-dpapi", "support/dom_query", "support/option-ext", "crates/veildraft-ner", "crates/veildraft-core", "crates/veildraft-cli", "apps/desktop/src-tauri"]
+members = ["support/physical-memory", "support/user-dpapi", "support/dom_query", "support/option-ext", "crates/veildraft-ner", "crates/veildraft-core", "crates/veildraft-cli", "crates/veildraft-app", "crates/veildraft-mobile", "apps/desktop/src-tauri"]
 resolver = "3"
 
 [workspace.package]
@@ -9,7 +9,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-veildraft-core = { path = "crates/veildraft-core", version = "1.0.0" }
+veildraft-core = { path = "crates/veildraft-core", version = "1.0.0", default-features = false }
 
 [profile.release]
 strip = "symbols"

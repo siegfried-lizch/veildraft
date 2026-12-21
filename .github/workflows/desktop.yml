@@ -36,6 +36,9 @@ jobs:
           cargo install cargo-deny --version 0.22.3 --locked
       - name: 审核双端依赖与来源
         run: cargo deny --locked --all-features check
+      - name: 审核移动端依赖与来源
+        if: runner.os == 'macOS'
+        run: bash scripts/deny-mobile.sh
       - name: 前端依赖、类型检查与单测
         working-directory: apps/desktop
         run: |

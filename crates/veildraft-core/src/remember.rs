@@ -27,7 +27,7 @@ fn account(dir: &Path) -> Result<String> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Scope {
+pub enum Scope {
     Project,
     Batch,
     Rules,
@@ -81,7 +81,7 @@ impl Remember {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) mod system {
+mod platform {
     use super::*;
     use security_framework::passwords::{
         PasswordOptions, delete_generic_password_options, generic_password,
@@ -108,7 +108,7 @@ pub(crate) mod system {
 }
 
 #[cfg(windows)]
-pub(crate) mod system {
+mod platform {
     use super::*;
 
     pub fn save(scope: Scope, dir: &Path, key: &str, bytes: &[u8]) -> Result<()> {
@@ -133,7 +133,7 @@ pub(crate) mod system {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) mod system {
+mod platform {
     use super::*;
     pub fn save(_: Scope, _: &Path, _: &str, _: &[u8]) -> Result<()> {
         Err(Error::Credentials)
@@ -143,5 +143,50 @@ pub(crate) mod system {
     }
     pub fn forget(_: Scope, _: &Path, _: &str) -> Result<()> {
         Err(Error::Credentials)
+    }
+}
+
+/// Process-local secure storage. Never persist unwrapped bytes in app files.
+/// A key is scoped by purpose and account, not by the current path alone.
+pub trait CredentialStore: Send + Sync {
+    fn save(&self, scope: Scope, dir: &Path, account: &str, bytes: &[u8]) -> Result<()>;
+    fn load(&self, scope: Scope, dir: &Path, account: &str) -> Result<Zeroizing<Vec<u8>>>;
+    fn forget(&self, scope: Scope, dir: &Path, account: &str) -> Result<()>;
+}
+
+struct Platform;
+impl CredentialStore for Platform {
+    fn save(&self, scope: Scope, dir: &Path, account: &str, bytes: &[u8]) -> Result<()> {
+        platform::save(scope, dir, account, bytes)
+    }
+    fn load(&self, scope: Scope, dir: &Path, account: &str) -> Result<Zeroizing<Vec<u8>>> {
+        platform::load(scope, dir, account)
+    }
+    fn forget(&self, scope: Scope, dir: &Path, account: &str) -> Result<()> {
+        platform::forget(scope, dir, account)
+    }
+}
+
+static STORE: std::sync::OnceLock<&'static dyn CredentialStore> = std::sync::OnceLock::new();
+
+/// Install the native adapter before first use. Never replace an active store.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn install_credential_store(store: &'static dyn CredentialStore) -> Result<()> {
+    STORE.set(store).map_err(|_| Error::Credentials)
+}
+
+pub(crate) mod system {
+    use super::*;
+    fn store() -> &'static dyn CredentialStore {
+        *STORE.get_or_init(|| &Platform)
+    }
+    pub fn save(scope: Scope, dir: &Path, account: &str, bytes: &[u8]) -> Result<()> {
+        store().save(scope, dir, account, bytes)
+    }
+    pub fn load(scope: Scope, dir: &Path, account: &str) -> Result<Zeroizing<Vec<u8>>> {
+        store().load(scope, dir, account)
+    }
+    pub fn forget(scope: Scope, dir: &Path, account: &str) -> Result<()> {
+        store().forget(scope, dir, account)
     }
 }

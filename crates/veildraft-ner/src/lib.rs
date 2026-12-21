@@ -17,8 +17,11 @@ use veildraft_core::{
     ner::{EntityModel, Hit, Prediction, ReviewHint, Suggestion, normalize},
 };
 
+#[cfg(not(target_os = "ios"))]
 const LIB: &str = if cfg!(windows) {
     "onnxruntime.dll"
+} else if cfg!(target_os = "android") {
+    "libonnxruntime.so"
 } else {
     "libonnxruntime.1.23.2.dylib"
 };
@@ -42,18 +45,27 @@ fn checked(dir: &Path, file: &str, read: bool) -> Result<Vec<u8>> {
     let mut stream = BufReader::new(fs::File::open(path).map_err(|_| Error::Invalid)?);
     let mut digest = Sha256::new();
     let mut bytes = vec![];
-    if read {
-        stream.read_to_end(&mut bytes).map_err(|_| Error::Invalid)?;
-        digest.update(&bytes);
-    } else {
-        let mut buf = [0; 65536];
-        loop {
-            let n = stream.read(&mut buf).map_err(|_| Error::Invalid)?;
-            if n == 0 {
-                break;
-            }
-            digest.update(&buf[..n]);
+    // Only the tokenizer needs bytes in Rust. Never buffer weights, even
+    // while opening a session. Keep the read buffer off small mobile stacks.
+    let keep = read && file.ends_with("/tokenizer.json");
+    let mut buf = vec![0; 64 * 1024];
+    let mut total = 0;
+    loop {
+        let n = stream.read(&mut buf).map_err(|_| Error::Invalid)?;
+        if n == 0 {
+            break;
         }
+        total += n as u64;
+        if total > meta.len() {
+            return Err(Error::Invalid);
+        }
+        digest.update(&buf[..n]);
+        if keep {
+            bytes.extend_from_slice(&buf[..n]);
+        }
+    }
+    if total != meta.len() {
+        return Err(Error::Invalid);
     }
     let mut row = String::new();
     use std::fmt::Write;
@@ -97,17 +109,23 @@ impl Variant {
             Self::Large => "large-int8",
         }
     }
-    fn files(self, dir: &Path, read: bool) -> Result<(Vec<u8>, Vec<u8>)> {
+    fn files(self, dir: &Path, read: bool) -> Result<(Vec<u8>, std::path::PathBuf)> {
+        if cfg!(any(target_os = "ios", target_os = "android")) && self != Self::Lite {
+            return Err(Error::Invalid);
+        }
         let folder = self.name();
         if !fs::symlink_metadata(dir.join(folder)).is_ok_and(|m| m.is_dir()) {
             return Err(Error::Invalid);
         }
         let check = |name: &str, load| checked(dir, &format!("{folder}/{name}"), load);
         check("manifest.json", false)?;
-        Ok((check("tokenizer.json", read)?, check("int8.onnx", read)?))
+        let tokenizer = check("tokenizer.json", read)?;
+        check("int8.onnx", false)?;
+        Ok((tokenizer, dir.join(folder).join("int8.onnx")))
     }
 }
 pub fn available(dir: &Path) -> Vec<Variant> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if checked(dir, LIB, false).is_err() {
         return vec![];
     }
@@ -155,35 +173,54 @@ impl LocalModel {
     }
     fn open(directory: &Path, variant: Variant, permit: Permit) -> Result<Self> {
         let dir = directory.canonicalize().map_err(|_| Error::Invalid)?;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         checked(&dir, LIB, false)?;
-        let (json, bytes) = variant.files(&dir, true)?;
+        let (json, model) = variant.files(&dir, true)?;
         let mut tokenizer = Tokenizer::from_bytes(json).map_err(|_| Error::Invalid)?;
         tokenizer.with_padding(Some(PaddingParams {
             strategy: PaddingStrategy::Fixed(128),
             ..Default::default()
         }));
 
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let path = dir.join(LIB);
+        // Android resolves this fixed soname in the app native library namespace.
+        #[cfg(target_os = "android")]
+        let library = LIB;
+        #[cfg(target_os = "ios")]
+        let library = "embedded";
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let library = path.to_str().ok_or(Error::Invalid)?;
 
         // ort 是进程级单例。拒绝复用来源未知的已初始化环境。
         static RUNTIME: OnceLock<Option<String>> = OnceLock::new();
         let loaded = RUNTIME.get_or_init(|| {
-            std::panic::catch_unwind(|| ort::init_from(library).commit())
-                .ok()?
-                .ok()?
-                .then(|| library.to_owned())
+            std::panic::catch_unwind(|| {
+                #[cfg(target_os = "ios")]
+                let init = ort::init();
+                #[cfg(not(target_os = "ios"))]
+                let init = ort::init_from(library);
+                init.commit()
+            })
+            .ok()?
+            .ok()?
+            .then(|| library.to_owned())
         });
         if loaded.as_deref() != Some(library) {
             return Err(Error::Invalid);
         }
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let max_threads = if cfg!(any(target_os = "ios", target_os = "android")) {
+            2
+        } else {
+            4
+        };
         let session = Session::builder()
-            .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, 4)))
+            .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, max_threads)))
             .and_then(|b| b.with_inter_threads(1))
             .and_then(|b| b.with_intra_op_spinning(false))
             .and_then(|b| b.with_inter_op_spinning(false))
-            .and_then(|b| b.commit_from_memory(&bytes))
+            .and_then(|b| b.commit_from_file(model))
             .map_err(|_| Error::Invalid)?;
         Ok(Self {
             session: Mutex::new(session),

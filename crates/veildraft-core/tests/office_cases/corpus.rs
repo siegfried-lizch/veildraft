@@ -302,7 +302,7 @@ pub fn corpus() -> Vec<(Case, Vec<u8>)> {
     let names: BTreeSet<_> = std::fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|f| Format::parse(f).is_ok())
+        .filter(|f| f.ends_with(".pdf") || Format::parse(f).is_ok())
         .collect();
     assert_eq!(names, cases.iter().map(|c| c.file.clone()).collect());
     for case in cases {

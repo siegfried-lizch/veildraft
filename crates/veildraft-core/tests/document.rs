@@ -308,6 +308,7 @@ fn red_team_unknown_parts_comments_and_binary() {
     }
 }
 
+#[cfg(feature = "pdf")]
 fn synthetic_pdf(mapped: bool, text: bool) -> Vec<u8> {
     use lopdf::{Document, Object, Stream, dictionary};
     let mut doc = Document::with_version("1.5");
@@ -337,6 +338,7 @@ fn synthetic_pdf(mapped: bool, text: bool) -> Vec<u8> {
     data
 }
 #[test]
+#[cfg(feature = "pdf")]
 fn missing_pdfium_never_falls_back() {
     if std::env::var_os("VEILDRAFT_TEST_PDFIUM").is_some() {
         return;
@@ -352,6 +354,7 @@ fn missing_pdfium_never_falls_back() {
 }
 #[test]
 #[ignore = "需指定经核对的本机 PDFium 运行库"]
+#[cfg(feature = "pdf")]
 fn pdfium_text_and_pixels() {
     use lopdf::Document;
     bind_pdfium(std::path::Path::new(

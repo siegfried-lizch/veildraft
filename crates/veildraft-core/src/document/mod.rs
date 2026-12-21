@@ -5,6 +5,7 @@ pub use mask_plan::*;
 mod numeric;
 pub use numeric::{NumericCounts, NumericEntry, NumericKind, NumericMode};
 mod office;
+#[cfg(feature = "pdf")]
 mod pdf;
 mod restore;
 mod reverse;
@@ -17,6 +18,7 @@ use crate::{
     model::{AmountMode, Fingerprint, Id, Project, normalized},
     ner::Detection,
 };
+#[cfg(feature = "pdf")]
 pub use pdf::bind_pdfium;
 pub use restore::*;
 pub use scan::Leak;
@@ -60,6 +62,7 @@ impl Format {
             "xlsx" => Ok(Self::Xlsx),
             "txt" => Ok(Self::Txt),
             "md" => Ok(Self::Md),
+            #[cfg(feature = "pdf")]
             "pdf" => Ok(Self::Pdf),
             "ppt" | "pptm" | "xlsm" | "xls" | "doc" | "docm" | "xlsb" => Err(Error::Legacy),
             _ => Err(Error::Document),
@@ -358,6 +361,9 @@ impl Plan {
                     ..Default::default()
                 });
             }
+            #[cfg(not(feature = "pdf"))]
+            Format::Pdf => return Err(Error::Document),
+            #[cfg(feature = "pdf")]
             Format::Pdf => {
                 if stage == Stage::Restore {
                     return Err(Error::Risk {
@@ -400,6 +406,9 @@ impl Plan {
             }
             Format::Csv => (Format::Csv, self.table.write(&self.blocks, &self.codec)?),
             Format::Txt | Format::Md => (input.format, self.codec.encode(&b.result()?)?),
+            #[cfg(not(feature = "pdf"))]
+            Format::Pdf => return Err(Error::Document),
+            #[cfg(feature = "pdf")]
             Format::Pdf => match input.policy.pdf {
                 PdfMode::Blackout(dpi) => (Format::Pdf, pdf::blackout(input.data, b, dpi)?),
                 PdfMode::Text => (Format::Txt, b.result()?.into_bytes()),
@@ -951,4 +960,19 @@ pub(crate) fn quick_content(input: Input<'_>) -> Result<String> {
 /// 预览沿用文档管线的 BOM、UTF-16 与 GB18030 判定。
 pub fn decode_text(bytes: &[u8]) -> Result<String> {
     codec::decode(bytes, None).map(|(_, s)| s)
+}
+
+#[cfg(all(test, not(feature = "pdf")))]
+#[test]
+fn disabled_pdf_rejects_names_and_explicit_inputs() {
+    assert!(Format::parse("example.PDF").is_err());
+    let project = Project::new("合成".into()).unwrap();
+    assert!(
+        project.doc_inspect_files(&[Input {
+            format: Format::Pdf,
+            data: b"%PDF-1.7",
+            policy: &Policy::default()
+        }])[0]
+            .is_err()
+    );
 }

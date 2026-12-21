@@ -2,7 +2,12 @@
 # 说明：M0-1 建立 Cargo workspace 后运行 `cargo deny check` 校验，并写入 GitHub Actions 强门禁。
 
 [graph]
-# B6 / B7 桌面交付目标。Rust 锁文件还会解析 Tauri 移动端专用依赖。
+# cargo-deny unions target-specific edges. Audit mobile separately so the
+# desktop-only Tauri shell is never resolved as a mobile dependency.
+# scripts/deny-mobile.sh consumes these targets with this same policy.
+# mobile-target aarch64-apple-ios
+# mobile-target aarch64-apple-ios-sim
+# mobile-target aarch64-linux-android
 targets = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
@@ -48,6 +53,7 @@ highlight = "all"
 
 # 纯离线机械证明：禁止在依赖树中引入常见网络客户端与遥测库
 deny = [
+    { name = "uniffi", reason = "Only the native C ABI is supported" },
     { name = "reqwest", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },
     { name = "hyper", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 网络栈" },
     { name = "ureq", reason = "VeilDraft 严格纯离线，禁止引入 HTTP 客户端" },

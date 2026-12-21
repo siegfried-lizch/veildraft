@@ -6,14 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+default = ["pdf"]
+pdf = ["dep:pdfium-render", "dep:lopdf"]
 ner-eval = []
 
 [dependencies]
 csv = "1"
 base64 = "0.21"
 encoding_rs = "0.8"
-pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8125", "thread_safe"] }
-lopdf = { version = "0.48", default-features = false }
+pdfium-render = { optional = true, version = "=0.9.7", default-features = false, features = ["pdfium_8125", "thread_safe"] }
+lopdf = { optional = true, version = "0.48", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 roxmltree = "0.21"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

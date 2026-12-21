@@ -1,4 +1,5 @@
 //! 托管状态：单活跃项目会话、扫描与还原会话、任务取消令牌、本次会话产出路径。
+use crate::Channel;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -10,7 +11,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::ipc::Channel;
 use veildraft_core::{Error as CoreError, document::MaskPreview, model::Project, vault::Vault};
 
 use crate::{
@@ -109,7 +109,7 @@ impl<'a> Progress<'a> {
         }
         self.last = Some(now);
         if let Some(c) = self.channel {
-            let _ = c.send(ProgressDto {
+            c(ProgressDto {
                 task_id: self.task_id.into(),
                 phase,
                 current,
@@ -141,6 +141,7 @@ impl Drop for Progress<'_> {
 }
 
 pub struct AppState {
+    pub(crate) mobile: Option<crate::settings::Mobile>,
     pub pack_imports: Mutex<Option<crate::project::PackImportSession>>,
     pub quick: Mutex<crate::doc::quick::Store>,
     pub rules: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
@@ -183,6 +184,7 @@ pub fn valid_dir_name(name: &str) -> bool {
 impl AppState {
     pub fn new(boot: Boot) -> Self {
         Self {
+            mobile: None,
             pack_imports: Default::default(),
             quick: Default::default(),
             rules: Default::default(),
@@ -240,6 +242,12 @@ impl AppState {
 
     /// 涉及持久化和销毁时禁止把损坏的设置当作默认值。
     pub fn checked_prefs(&self) -> CmdResult<Prefs> {
+        if let Some(mobile) = &self.mobile {
+            return Ok(Prefs {
+                quick_settings: lock(&mobile.settings).clone(),
+                ..Default::default()
+            });
+        }
         let path = self.data_dir()?.join("ui-state.json");
         if !veildraft_core::storage::check_optional_file(&path)? {
             return Ok(Prefs::default());
@@ -257,6 +265,10 @@ impl AppState {
         let _write = lock(&self.prefs_write);
         let mut prefs = self.checked_prefs()?;
         f(&mut prefs);
+        if let Some(mobile) = &self.mobile {
+            *lock(&mobile.settings) = prefs.quick_settings;
+            return Ok(());
+        }
         let json =
             serde_json::to_vec_pretty(&prefs).map_err(|_| CommandError::new(Code::Internal))?;
         write_replace(&self.data_dir()?.join("ui-state.json"), &json)

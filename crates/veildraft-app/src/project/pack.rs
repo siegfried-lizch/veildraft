@@ -1,4 +1,5 @@
 use super::*;
+use crate::Channel;
 use crate::{
     doc::{sha2_of, target_path},
     dto::hex,
@@ -6,7 +7,6 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::io::Read;
-use tauri::ipc::Channel;
 use veildraft_core::{
     folder, storage,
     vault::{InspectedPack, MAX_PACK},

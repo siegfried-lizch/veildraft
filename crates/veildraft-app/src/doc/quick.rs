@@ -278,11 +278,24 @@ pub struct KeyExport {
     #[serde(default = "yes")]
     auto_suffix_on_exists: bool,
 }
+// Desktop rejects shared temporary folders. Mobile writes only to its
+// canonical private outbox, which may itself be under the process temp dir.
+fn check_output(state: &AppState, dir: &Path) -> CmdResult<()> {
+    if let Some(mobile) = &state.mobile {
+        let real = veildraft_core::folder::directory(dir)?;
+        if !real.starts_with(&mobile.outbox) {
+            return Err(invalid());
+        }
+    } else {
+        core::check_destination(dir)?;
+    }
+    Ok(())
+}
 pub fn export_key(state: &AppState, r: KeyExport) -> CmdResult<Value> {
     let mut store = lock(&state.quick);
     let (mut p, memory) = store.get(state, &r.batch_id)?;
     let dir = Path::new(&r.output_dir);
-    core::check_destination(dir)?;
+    check_output(state, dir)?;
     if !dir.is_absolute() {
         return Err(invalid());
     }
@@ -471,6 +484,14 @@ pub fn inspect(
         text,
         &mut progress,
     )?;
+    if state.mobile.is_some()
+        && dto
+            .files
+            .iter()
+            .any(|file| file.risks.iter().any(|risk| risk.category == "EmbeddedOle"))
+    {
+        return Err(CommandError::new(Code::EmbeddedOleBlocked));
+    }
     let mut restore = vec![];
     let mut mask = vec![];
     // 纯缩放可能没有任何占位符。只信任本机可解的外发指纹或对应的文件短码，
@@ -771,7 +792,7 @@ pub fn export(
             if !dir.is_absolute() {
                 return Err(invalid());
             }
-            if core::check_destination(&dir).is_err() || !writable(&dir) {
+            if check_output(state, &dir).is_err() || !writable(&dir) {
                 if root.is_some() || custom.is_some() || !r.fallback_to_documents_on_readonly {
                     return Err(CommandError::new(Code::IoFailed));
                 }
@@ -780,7 +801,7 @@ pub fn export(
                     .ok_or_else(|| CommandError::new(Code::IoFailed))?
                     .join("素稿输出");
                 fs::create_dir_all(&dir)?;
-                core::check_destination(&dir)?;
+                check_output(state, &dir)?;
                 fallback = Some(dir.clone());
             }
             let path = target_path(
@@ -1012,7 +1033,6 @@ pub struct Save {
     #[serde(default = "yes")]
     auto_suffix_on_exists: bool,
 }
-#[cfg(test)]
 pub fn save(state: &AppState, r: Save) -> CmdResult<Value> {
     save_in(state, r, None)
 }
@@ -1069,7 +1089,7 @@ pub fn save_in(state: &AppState, r: Save, documents: Option<PathBuf>) -> CmdResu
         }
         outputs.push(Zeroizing::new(result.data));
         let dir = destination(&root, f.origin.as_ref(), r.output_dir.as_deref(), src)?;
-        core::check_destination(&dir)?;
+        check_output(state, &dir)?;
         if !dir.is_absolute() {
             return Err(invalid());
         }

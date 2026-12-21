@@ -55,6 +55,7 @@ mod fault;
 pub use fault::*;
 pub mod model;
 pub mod remember;
+pub use remember::CredentialStore;
 pub mod storage;
 pub mod text;
 pub mod vault;

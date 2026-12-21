@@ -79,6 +79,7 @@ fn modify(data: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
 #[test]
 #[ignore = "需配套 PDFium"]
 fn controls() {
+    #[cfg(feature = "pdf")]
     pdf_check(false, false);
     for id in ["0", "13", "14", "15"] {
         masked(id);
@@ -520,6 +521,7 @@ fn m08_apply_rules() {
     .unwrap();
     assert_eq!(p.entities().len(), 1);
 }
+#[cfg(feature = "pdf")]
 fn electronic_pdf(image: bool, bullet: bool) -> Vec<u8> {
     use lopdf::{Document, Object, Stream, dictionary};
     let mut doc = Document::with_version("1.5");
@@ -563,6 +565,7 @@ fn electronic_pdf(image: bool, bullet: bool) -> Vec<u8> {
     doc.save_to(&mut data).unwrap();
     data
 }
+#[cfg(feature = "pdf")]
 fn pdf_check(image: bool, bullet: bool) {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
@@ -587,6 +590,7 @@ fn pdf_check(image: bool, bullet: bool) {
 }
 #[test]
 #[ignore = "需配套 PDFium"]
+#[cfg(feature = "pdf")]
 fn m05_illustration() {
     pdf_check(true, false);
     // 低分辨率整页扫描底图即使叠加了 OCR 文字仍须拦截。
@@ -605,6 +609,7 @@ fn m05_illustration() {
 }
 #[test]
 #[ignore = "需配套 PDFium"]
+#[cfg(feature = "pdf")]
 fn m05_bullet() {
     pdf_check(false, true);
 }
