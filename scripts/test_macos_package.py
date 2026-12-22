@@ -34,6 +34,18 @@ class MacPackageTests(unittest.TestCase):
             with self.subTest(missing=name):
                 self.rejected("公证需要", "--notarize", **{k: v for k, v in config.items() if k != name})
 
+    def test_timestamp_filter_drains_codesign_output(self):
+        script = (ROOT / "scripts/package-macos.sh").read_text()
+        line, = [line for line in script.splitlines() if "codesign -d" in line and "Timestamp=" in line]
+        pipeline = line.split(" | ", 1)[1].split(" || ", 1)[0]
+        for header, expected in [(b"Timestamp=2026", 0), (b"Timestamp=", 1), (b"Signed Time=2026", 1)]:
+            result = subprocess.run(
+                ["bash", "-o", "pipefail", "-c", "cat | " + pipeline],
+                input=header + b"\n" + b"details\n" * 131072, capture_output=True,
+            )
+            self.assertEqual(result.returncode, expected,
+                             "请读完整段签名输出，grep -q 提前退出会导致上游 SIGPIPE")
+
     def test_receipt_requires_accepted_and_submission_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "receipt.json"

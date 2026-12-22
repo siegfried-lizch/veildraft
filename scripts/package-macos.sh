@@ -48,7 +48,8 @@ sign() {
   codesign --verify --strict "$1"
   if $notarize; then
     verify_team "$1"
-    codesign -dv --verbose=4 "$1" 2>&1 | grep -q '^Timestamp=.' || fail "缺少安全时间戳 $1"
+    # 读完签名详情，避免提前关闭管道使 codesign 在 pipefail 下返回 141。
+    codesign -dv --verbose=4 "$1" 2>&1 | grep '^Timestamp=.' >/dev/null || fail "缺少安全时间戳 $1"
   fi
 }
 
