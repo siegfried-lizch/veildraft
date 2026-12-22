@@ -56,6 +56,7 @@ enum Command {
     TaskPollProgress,
     QuickInspectInput,
     QuickGetContextSamples,
+    QuickGetExportReview,
     MaskPlanUpdate,
     QuickExportMasked,
     QuickPreviewRestore,
@@ -401,6 +402,9 @@ impl Session {
     fn dispatch(&self, cmd: Command, mut v: Value) -> Result<Value> {
         use Command::*;
         let s = &self.app;
+        if matches!(cmd, QuickInspectInput | MaskPlanUpdate) {
+            lock(&s.quick).forget_review();
+        }
         if matches!(
             cmd,
             QuickInspectInput | QuickPreviewRestore | QuickMatchBatches
@@ -464,6 +468,7 @@ impl Session {
                 }
                 Ok(out)
             }
+            QuickGetExportReview => Ok(quick::review(s, parse(v)?)?),
             QuickGetContextSamples => {
                 if v["limit"].is_null() {
                     v["limit"] = json!(3);

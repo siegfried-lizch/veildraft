@@ -18,6 +18,43 @@ class BridgeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun regionReviewUsesOnlySuccessPayload() {
+        check(app.packageName.endsWith(".dev"))
+        Core.init(app)
+        val source = obj("kind" to "Text", "text" to "江苏省发展和改革委员会位于江苏省。")
+        val mask = Core.send("quick_inspect_input", obj("source" to source, "taskId" to "scan")).o("mask")
+        val session = mask.s("quickSessionId")
+        val plan = Core.send(
+            "mask_plan_update",
+            obj(
+                "scanSessionId" to session,
+                "planVersion" to mask.n("planVersion"),
+                "action" to "toggle",
+                "original" to "江苏省",
+                "selected" to true,
+            ),
+        )
+        val query = obj(
+            "quickSessionId" to session,
+            "planVersion" to plan.n("planVersion"),
+            "taskId" to "region",
+        )
+        val args = Obj(query.toString())
+            .put("amountMode", "Mask")
+            .put("filePolicies", JSONArray())
+            .put("excludedOriginals", JSONArray())
+            .put("includedPublicOriginals", JSONArray())
+        val failure = assertThrows(Failure::class.java) { Core.send("quick_export_masked", args) }
+        assertEquals("ERR_RESIDUE_DETECTED", failure.error.s("code"))
+        assertFalse(failure.error.toString().contains("江苏省"))
+        val hit = Core.send("quick_get_export_review", query).list("hits").first()
+        assertEquals("江苏省发展和改革委员会", hit.s("original"))
+        assertTrue(hit.isNull("allowKey"))
+        Core.send("mobile_cleanup_temp", obj("scope" to "All"))
+        assertThrows(Failure::class.java) { Core.send("quick_get_export_review", query) }
+    }
+
+    @Test
     fun encryptedRoundtripAndCleanup() {
         check(app.packageName.endsWith(".dev"))
         val init = Core.init(app)

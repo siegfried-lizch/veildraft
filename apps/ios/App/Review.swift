@@ -138,9 +138,12 @@ struct MaskView: View {
       grouping: all.filter { search.isEmpty || $0.id.contains(search) || $0.tag.contains(search) },
       by: { $0.group })
     VStack(spacing: 4) {
-      header(all)
-      Line()
-      if searching { TextField("搜索原文或代号", text: $search).padding(8).background(Color.sheet) }
+      header(all).padding(.horizontal, 16)
+      Line().padding(.horizontal, 16)
+      if searching {
+        TextField("搜索原文或代号", text: $search).padding(8).background(Color.sheet).padding(
+          .horizontal, 16)
+      }
       ScrollViewReader { proxy in
         if let first = pending.first {
           HStack {
@@ -160,7 +163,7 @@ struct MaskView: View {
             }
             Button("全替换") { toggle(pending, true) }
             Button("全保留") { toggle(pending, false) }
-          }.warning()
+          }.warning().padding(.horizontal, 16)
         }
         ScrollView {
           LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -169,7 +172,14 @@ struct MaskView: View {
             }
             if items.isEmpty { Text("未找到词条，可手动补词").padding().note() }
           }
-        }.background(Color.sheet)
+          .background(Color.sheet).padding(.horizontal, 16)
+        }.onChange(of: s.reviewTask) { _ in
+          search = ""
+          collapsed.remove(0)
+          if let first = rows.first(where: { $0.group == 0 }) {
+            DispatchQueue.main.async { proxy.scrollTo(first.id, anchor: .top) }
+          }
+        }
       }
       if !s.risks.isEmpty { Button("文档风险处理") { s.panel = .risk }.warning() }
       if numeric.contains(where: { s.summary.num($0 + "Count") > 0 }) {
@@ -183,12 +193,14 @@ struct MaskView: View {
                   .font(.footnote).padding(6).border(s.mode[k] == "Pass" ? Color.ink : .seal)
               }
             }
-          }
+          }.padding(.horizontal, 16)
         }
       }
-      Line()
+      Line().padding(.horizontal, 16)
       if !pending.isEmpty { Text("请先确认短简称").warning() }
-      Button(s.path == nil ? "一键脱敏" : "一键导出") { s.export() }.mainAction().disabled(!pending.isEmpty)
+      if s.requiresStrip && !s.stripOle { Text("请先处理文档风险").warning() }
+      Button(s.path == nil ? "一键脱敏" : "一键导出") { s.export() }.mainAction().padding(.horizontal, 16)
+        .disabled(!pending.isEmpty || (s.requiresStrip && !s.stripOle))
         .padding(.bottom, 4)
     }.alert(
       "同时替换含地名的公共机构？",
@@ -264,9 +276,33 @@ struct ReviewPanel: View {
   @State var kind = "Company"
   @State var target = ""
   @State var form = "Short"
+  @State var allow = Set<String>()
   @State var scale = false
   var body: some View {
     switch panel {
+    case .residue:
+      Text("残留拦截核对").font(.heading)
+      Text("仅可放行已确认的公开信息，同一代号的所有位置将一并放行。")
+      ForEach(s.hits.indices, id: \.self) { i in
+        let hit = s.hits[i]
+        let key = hit.str("allowKey")
+        Text(verbatim: hit.str("original")).font(.headline)
+        Text(verbatim: hit.str("location")).note()
+        Text(verbatim: hit.str("snippet"))
+        if !key.isEmpty {
+          Toggle(
+            "确认公开 " + key,
+            isOn: Binding(
+              get: { allow.contains(key) },
+              set: { on in
+                if on { allow.insert(key) } else { allow.remove(key) }
+              }))
+        } else {
+          Text(hit.yes("regionConflict") ? "请联动替换公共机构或保留地区名" : "不可放行，请返回核对").warning()
+        }
+        Dot()
+      }
+      Button("放行并重试") { s.export(allow: allow) }.disabled(allow.isEmpty)
     case .risk:
       Text("文档风险处理").font(.heading)
       ForEach(s.risks.indices, id: \.self) { i in risk(s.risks[i]) }
@@ -320,6 +356,9 @@ struct ReviewPanel: View {
   }
   @ViewBuilder func risk(_ r: Object) -> some View {
     switch r.str("category") {
+    case "EmbeddedOle":
+      Toggle("剥离附件", isOn: $s.stripOle)
+      Text("剥离仅影响导出件，还原时无法找回附件").warning()
     case "ImagesPresent":
       Toggle("保留图片（默认移除）", isOn: $s.images)
       Text("图片中的文字无法识别，请核对后再保留").warning()
@@ -418,16 +457,18 @@ struct RestoreView: View {
   var body: some View {
     let r = s.restore.obj("report")
     VStack(alignment: .leading) {
-      Text(stats(r)).font(.system(.headline, design: .serif))
-      if r.num("totalSuspectCount") > s.selected.count { Text("尚有疑似项未确认，请核对后使用").warning() }
+      Text(stats(r)).font(.system(.headline, design: .serif)).padding(.horizontal, 16)
+      if r.num("totalSuspectCount") > s.selected.count {
+        Text("尚有疑似项未确认，请核对后使用").warning().padding(.horizontal, 16)
+      }
       ScrollView {
         LazyVStack(alignment: .leading) {
           section("suspect", "疑似未还原需核对", r)
           section("variant", "自动修正的格式变体", r)
           section("exact", "精准还原", r)
-        }.background(Color.sheet)
+        }.background(Color.sheet).padding(.horizontal, 16)
       }
-      Button("确认还原") { s.export() }.mainAction()
+      Button("确认还原") { s.export() }.mainAction().padding(.horizontal, 16)
     }
   }
   @ViewBuilder func section(_ k: String, _ title: String, _ r: Object) -> some View {
@@ -497,10 +538,14 @@ struct Done: View {
           ).rotationEffect(.degrees(-6)).fixedSize()
         VStack(alignment: .leading) {
           Text(restoring ? "已完成还原，请核对后使用" : "已完成脱敏，请核对后发送").font(.heading)
-          Text(restoring ? stats(r) : "零敏感原文残留").font(.caption).foregroundStyle(Color.pine)
+          if s.result.yes("publicReleased") {
+            Text("已放行公开信息，请核对后发送").font(.caption).foregroundStyle(Color.ochre)
+          } else {
+            Text(restoring ? stats(r) : "零敏感原文残留").font(.caption).foregroundStyle(Color.pine)
+          }
         }
-      }.padding(.vertical, 12)
-      if s.path == nil { textActions } else { fileActions }
+      }.padding(.vertical, 12).padding(.horizontal, 16)
+      if s.path == nil { textActions } else { fileActions.padding(.horizontal, 16) }
     }.padding(.bottom, 8)
   }
   func styled() -> AttributedString {
@@ -517,44 +562,50 @@ struct Done: View {
   }
   @ViewBuilder var textActions: some View {
     ScrollView {
-      Text(styled()).lineLimit(expanded ? nil : 12).frame(maxWidth: .infinity, alignment: .leading)
+      VStack {
+        Text(styled()).lineLimit(expanded ? nil : 12).frame(
+          maxWidth: .infinity, alignment: .leading
+        )
         .padding(12)
-      Button(expanded ? "收起" : "展开全文") { expanded.toggle() }
-    }.background(Color.sheet)
-    if restoring {
-      Button("安全复制原文") { clip = Clipboard(output) }.mainAction()
-      if let clip {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-          let left = Int(ceil(clip.until.timeIntervalSince(ctx.date)))
-          if left > 0 {
-            HStack {
-              Text("仅本机可用，2 分钟后自动清空 · 注意输入法云剪贴板风险")
-              Button("详情") { s.panel = .limits }
-              Text("\(left) 秒")
-              Button("立即清空") {
-                clip.clear()
-                self.clip = nil
-              }
-            }.warning()
+        Button(expanded ? "收起" : "展开全文") { expanded.toggle() }
+      }.background(Color.sheet).padding(.horizontal, 16)
+    }
+    Group {
+      if restoring {
+        Button("安全复制原文") { clip = Clipboard(output) }.mainAction()
+        if let clip {
+          TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let left = Int(ceil(clip.until.timeIntervalSince(ctx.date)))
+            if left > 0 {
+              HStack {
+                Text("仅本机可用，2 分钟后自动清空 · 注意输入法云剪贴板风险")
+                Button("详情") { s.panel = .limits }
+                Text("\(left) 秒")
+                Button("立即清空") {
+                  clip.clear()
+                  self.clip = nil
+                }
+              }.warning()
+            }
           }
         }
-      }
-    } else {
-      Toggle("附带 AI 代号保留说明", isOn: $ai)
-      if copied { Text("已复制，可直接粘贴给 AI").note() }
-      Button("复制给 AI") {
-        UIPasteboard.general.string = formatted
-        copied = true
-      }.mainAction()
-      HStack {
-        Button("系统分享") {
-          s.shareItem = formatted
-          s.panel = .share
+      } else {
+        Toggle("附带 AI 代号保留说明", isOn: $ai)
+        if copied { Text("已复制，可直接粘贴给 AI").note() }
+        Button("复制给 AI") {
+          UIPasteboard.general.string = formatted
+          copied = true
+        }.mainAction()
+        HStack {
+          Button("系统分享") {
+            s.shareItem = formatted
+            s.panel = .share
+          }
+          Spacer()
+          Button("再脱敏一段") { s.reset() }
         }
-        Spacer()
-        Button("再脱敏一段") { s.reset() }
       }
-    }
+    }.padding(.horizontal, 16)
   }
   @ViewBuilder var fileActions: some View {
     let f = restoring ? s.result : s.result.list("exportedFiles").first ?? [:]

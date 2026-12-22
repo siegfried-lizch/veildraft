@@ -82,6 +82,7 @@ struct Work: View {
       .sheet(
         item: $s.panel,
         onDismiss: {
+          if s.panel != .residue { s.hits = [] }
           if s.page == .records && s.shareItem is URL { s.clean("Outbox") }
           if s.shareItem is URL || !(s.shareItem as? String ?? "").isEmpty { s.checkGroup = true }
           s.keyID = ""
@@ -94,13 +95,13 @@ struct Work: View {
             Activity(item: s.shareItem)
           } else {
             VStack(spacing: 0) {
-              Line()
+              Line().padding(.horizontal, 16)
               HStack {
                 Spacer()
                 Button("完成") { s.panel = nil }
-              }
-              ScrollView { PanelView(panel: p) }
-            }.padding(.horizontal, 16).background(Color.paper).presentationDetents([
+              }.padding(.horizontal, 16)
+              ScrollView { PanelView(panel: p).padding(.horizontal, 16) }
+            }.background(Color.paper).presentationDetents([
               .fraction(0.60), .fraction(0.85),
             ]).presentationCornerRadius(3)
           }
@@ -191,17 +192,17 @@ struct Work: View {
         }
         Group {
           switch s.page {
-          case .home: home
+          case .home: home.padding(.horizontal, 16)
           case .mask: MaskView(abandon: $abandon)
           case .restore: RestoreView()
           case .done: Done()
           case .choose: Choice()
           case .records: Records()
           case .settings: Settings()
-          case .unlock: Password()
-          case .pack: PackView()
+          case .unlock: Password().padding(.horizontal, 16)
+          case .pack: PackView().padding(.horizontal, 16)
           }
-        }.padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
         if top && !typing {
           Line()
           HStack {

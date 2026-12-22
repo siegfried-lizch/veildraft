@@ -49,6 +49,8 @@ class Desk(val app: Application) : AndroidViewModel(app) {
     var actionId by mutableStateOf("")
     var options by mutableStateOf(mapOf<String, String>())
     var policy by mutableStateOf(mapOf<String, String>())
+    var hits by mutableStateOf(emptyList<Obj>())
+    var reviewTask by mutableStateOf("")
     var samples by mutableStateOf(emptyList<Obj>())
     var focus by mutableStateOf<Term?>(null)
     var occurrences by mutableIntStateOf(0)
@@ -242,6 +244,8 @@ class Desk(val app: Application) : AndroidViewModel(app) {
         pack = null
         source = Obj()
         scan = Obj()
+        hits = emptyList()
+        reviewTask = ""
         plan = Obj()
         preview = Obj()
         result = Obj()
@@ -318,6 +322,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                     "source" to source,
                     "taskId" to task,
                     "allowLargeTextModel" to long,
+                    "supportsOleReview" to true,
                     "forceFlow" to if (force) "Mask" else null,
                 ),
             )
@@ -350,6 +355,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                         put("pptEmbeddedWorkbookPolicy", "MaskEmbeddedWorkbooks")
                 }
                 page = Page.Review
+                if ("EmbeddedOle" in risks) sheet = "文档风险"
             }
             "Restore" -> {
                 val m = r.o("restore")
@@ -433,9 +439,41 @@ class Desk(val app: Application) : AndroidViewModel(app) {
         sheet = "上下文"
     }
 
-    fun export() {
+    private suspend fun reviewExport(args: Obj): Obj? {
+        try {
+            return call("quick_export_masked", args)
+        } catch (e: Failure) {
+            val code = e.error.s("code")
+            val detail = e.error.o("detail")
+            if (code !in setOf("ERR_REVIEW_CANDIDATES", "ERR_RESIDUE_DETECTED") ||
+                !detail.has("planVersion")) throw e
+            val review = call(
+                "quick_get_export_review",
+                obj(
+                    "quickSessionId" to mask.s("quickSessionId"),
+                    "taskId" to task,
+                    "planVersion" to detail.n("planVersion"),
+                ),
+            )
+            if (code == "ERR_REVIEW_CANDIDATES") {
+                plan = review.getJSONObject("plan")
+                changed = true
+                reviewTask = task
+                notice = "复查发现新敏感词，请确认后再导出"
+            } else {
+                hits = review.list("hits")
+                if (hits.isEmpty()) throw e
+                sheet = "残留拦截核对"
+            }
+            return null
+        }
+    }
+
+    fun export(allow: Set<String> = emptySet()) {
         val restore = page == Page.Restore
         launchWork(if (restore) "正在还原…" else "正在复查导出内容是否有残留…", !restore) {
+            sheet = ""
+            hits = emptyList()
             val policies = JSONArray()
             if (isFile) file?.let { policies.put(Obj(policy).put("fileId", it.s("fileId"))) }
             result =
@@ -448,8 +486,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                         ),
                     )
                 else
-                    call(
-                        "quick_export_masked",
+                    reviewExport(
                         obj(
                             "taskId" to task,
                             "quickSessionId" to mask.s("quickSessionId"),
@@ -463,8 +500,10 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                             "filePolicies" to policies,
                             "excludedOriginals" to JSONArray(),
                             "includedPublicOriginals" to JSONArray(),
+                            "confirmedPublicResidueAllow" to JSONArray(allow),
                         ),
-                    )
+                    ) ?: return@launchWork
+            if (allow.isNotEmpty()) result.put("publicReleased", true)
             page = Page.Done
             text = ""
             plan = Obj()

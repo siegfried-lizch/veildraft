@@ -55,6 +55,9 @@ impl Session {
         if !matches!(scope, "Inbox" | "Outbox" | "All") {
             return Err(invalid());
         }
+        if scope == "All" {
+            lock(&self.app.quick).forget_review();
+        }
         let mut c = Cleanup::default();
         if scope != "Inbox" {
             c.sweep(&self.cache.join("outbox"), &keep, 0)

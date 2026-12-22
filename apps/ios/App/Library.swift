@@ -163,7 +163,7 @@ struct Settings: View {
           }
         }
         Text("素稿 1.0 · 本机自检通过").note()
-      }.padding(.vertical, 12)
+      }.padding(.vertical, 12).padding(.horizontal, 16)
     }
   }
 }
@@ -198,8 +198,8 @@ struct Records: View {
             ).foregroundStyle(s.projects == p ? Color.paper : .ink)
           }
         }
-      }.border(Color.ink)
-      if s.projects { Text("仅用于还原电脑外发的改稿，不修改电脑项目").note() }
+      }.border(Color.ink).padding(.horizontal, 16)
+      if s.projects { Text("仅用于还原电脑外发的改稿，不修改电脑项目").note().padding(.horizontal, 16) }
       HStack {
         Button(s.projects ? "导入项目包" : "导入钥匙") { s.pick(false) }
         Spacer()
@@ -209,13 +209,13 @@ struct Records: View {
             deleting = true
           }.foregroundStyle(Color.blood).disabled(s.batches.isEmpty)
         }
-      }
+      }.padding(.horizontal, 16)
       let items = s.projects ? s.packs : s.batches
-      if items.isEmpty { Text(s.projects ? "暂无导入的项目" : "暂无极速记录").note() }
+      if items.isEmpty { Text(s.projects ? "暂无导入的项目" : "暂无极速记录").note().padding(.horizontal, 16) }
       ScrollView {
         LazyVStack(alignment: .leading) {
           ForEach(items.indices, id: \.self) { i in row(items[i], s.projects) }
-        }.background(Color.sheet)
+        }.background(Color.sheet).padding(.horizontal, 16)
       }
     }.padding(.top, 12)
       .alert(s.projects ? "移除本地副本？" : "确认立即销毁本地记录？", isPresented: $deleting) {
@@ -331,7 +331,7 @@ struct Choice: View {
         }
         Button("导入钥匙或包") { s.pick(false) }
         Button("按原文脱敏") { s.inspect(force: true) }
-      }
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
     }
   }
 }

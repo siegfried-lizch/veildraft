@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 enum Page { case home, mask, restore, choose, done, records, settings, unlock, pack }
 enum Panel: String, Identifiable {
-  case limits, engine, rules, notices, risk, numbers, context, edit, merge, share, key
+  case limits, engine, rules, notices, risk, residue, numbers, context, edit, merge, share, key
   var id: String { rawValue }
 }
 
@@ -29,6 +29,9 @@ enum Panel: String, Identifiable {
   @Published var matches = [Object]()
   @Published var mode = ["amount": "Mask", "ratio": "Pass", "quantity": "Pass"]
   @Published var images = false
+  @Published var stripOle = false
+  @Published var hits = [Object]()
+  @Published var reviewTask = ""
   @Published var revisions = false
   @Published var large = false
   @Published var documents = false
@@ -169,6 +172,9 @@ enum Panel: String, Identifiable {
   }
   func reset(_ next: Page = .home) {
     clean()
+    stripOle = false
+    hits = []
+    reviewTask = ""
     needsReview = false
     batchChoice = []
     current = [:]
@@ -276,7 +282,9 @@ enum Panel: String, Identifiable {
       "正在识别…", long: true,
       { id in
         try Bus.runtime()
-        var p: Object = ["source": source, "taskId": id, "allowLargeTextModel": allow]
+        var p: Object = [
+          "source": source, "taskId": id, "allowLargeTextModel": allow, "supportsOleReview": true,
+        ]
         if force { p["forceFlow"] = "Mask" }
         return try Bus.call("quick_inspect_input", p)
       }
@@ -305,7 +313,9 @@ enum Panel: String, Identifiable {
           "amount": "Mask", "ratio": self.prefs.str("ratioMode") == "Mask" ? "Mask" : "Pass",
           "quantity": self.prefs.str("quantityMode") == "Mask" ? "Mask" : "Pass",
         ]
+        self.stripOle = false
         self.page = .mask
+        if self.requiresStrip { self.panel = .risk }
       } else if r.str("detectedFlow") == "Restore" {
         let m = r.obj("restore")
         self.matches = m.list("candidates")
@@ -363,7 +373,12 @@ enum Panel: String, Identifiable {
         r.obj("mergedInto").isEmpty ? "" : "已合并到“" + r.obj("mergedInto").str("original") + "”"
     }
   }
-  func export() {
+  var requiresStrip: Bool { risks.contains { $0.str("category") == "EmbeddedOle" } }
+
+  func export(allow: Set<String> = []) {
+    panel = nil
+    hits = []
+    let stripOle = stripOle
     let m = mask
     let mode = mode
     let images = images
@@ -386,20 +401,49 @@ enum Panel: String, Identifiable {
           if f.list("risks").contains(where: { $0.str("category") == "PptEmbeddedWorkbooks" }) {
             p["pptEmbeddedWorkbookPolicy"] = "MaskEmbeddedWorkbooks"
           }
+          if stripOle { p["olePolicy"] = "StripEmbeddedOle" }
           return p
         }
-        return try Bus.call(
-          "quick_export_masked",
-          [
-            "quickSessionId": m.str("quickSessionId"), "taskId": id,
-            "planVersion": m.obj("plan").num("planVersion"), "amountMode": mode["amount"]!,
-            "ratioMode": mode["ratio"]!, "quantityMode": mode["quantity"]!,
-            "scaleRiskConfirmed": mode["amount"] == "Scale", "filePolicies": policies,
-            "excludedOriginals": [], "includedPublicOriginals": [], "prependAiNotice": true,
-          ])
+        do {
+          return try Bus.call(
+            "quick_export_masked",
+            [
+              "quickSessionId": m.str("quickSessionId"), "taskId": id,
+              "planVersion": m.obj("plan").num("planVersion"), "amountMode": mode["amount"]!,
+              "ratioMode": mode["ratio"]!, "quantityMode": mode["quantity"]!,
+              "scaleRiskConfirmed": mode["amount"] == "Scale", "filePolicies": policies,
+              "confirmedPublicResidueAllow": Array(allow),
+              "excludedOriginals": [], "includedPublicOriginals": [], "prependAiNotice": true,
+            ])
+        } catch let problem as Problem {
+          let detail = problem.info.obj("detail")
+          guard
+            ["ERR_REVIEW_CANDIDATES", "ERR_RESIDUE_DETECTED"].contains(problem.info.str("code")),
+            let version = detail["planVersion"] as? Int
+          else { throw problem }
+          let review = try Bus.call(
+            "quick_get_export_review",
+            [
+              "quickSessionId": m.str("quickSessionId"), "taskId": id, "planVersion": version,
+            ])
+          guard !review.obj("plan").isEmpty || !review.list("hits").isEmpty else { throw problem }
+          return ["review": review, "taskId": id]
+        }
       }
     ) { r in
+      if let review = r["review"] as? Object {
+        if let plan = review["plan"] as? Object {
+          self.mask["plan"] = plan
+          self.reviewTask = r.str("taskId")
+          self.hint = "复查发现新敏感词，请确认后再导出"
+        } else {
+          self.hits = review.list("hits")
+          self.panel = .residue
+        }
+        return
+      }
       self.result = r
+      if !allow.isEmpty { self.result["publicReleased"] = true }
       self.page = .done
       self.hint = ""
       self.clean("Inbox")

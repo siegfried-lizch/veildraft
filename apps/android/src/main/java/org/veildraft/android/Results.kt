@@ -153,6 +153,7 @@ fun Done(d: Desk) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
+            Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -169,12 +170,13 @@ fun Done(d: Desk) {
                 Title(if (restore) "已完成还原，请核对后使用" else "已完成脱敏，请核对后发送", size = 20)
                 Note(
                     if (restore) "精准还原 " + report.n("totalExactCount") + " 处 · 待核对 $remain 处"
+                    else if (result.b("publicReleased")) "已放行公开信息，请核对后发送"
                     else "已通过敏感原文残留检查",
-                    if (remain > 0) Ochre else Pine,
+                    if (remain > 0 || result.b("publicReleased")) Ochre else Pine,
                 )
             }
         }
-        Line()
+        Box(Modifier.padding(horizontal = 16.dp)) { Line() }
         Box(Modifier.weight(1f)) {
             if (d.isFile)
                 Stack {
@@ -214,35 +216,37 @@ fun Done(d: Desk) {
                     if (value != shown) Act("展开全文") { expanded = true }
                 }
         }
-        if (!d.isFile && !restore)
-            Strip {
-                Checkbox(ai, { ai = it })
-                Note("附带 AI 代号保留说明")
-                Act("系统分享") { send() }
-            }
-        if (restore && !d.isFile) {
-            Note("注意输入法云剪贴板风险。退到后台可能延迟清空。", Ochre)
-            if (d.seconds != 0)
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!d.isFile && !restore)
                 Strip {
-                    Note(if (d.seconds < 0) "请检查剪贴板" else "${d.seconds} 秒后清空", Blue)
-                    Act("立即清空") { d.expire(true) }
+                    Checkbox(ai, { ai = it })
+                    Note("附带 AI 代号保留说明")
+                    Act("系统分享") { send() }
                 }
-        }
-        Act(
-            if (d.isFile) "分享文件" else if (restore) "安全复制原文" else "复制给 AI",
-            Modifier.fillMaxWidth(),
-            true,
-        ) {
-            if (d.isFile) send(File(d.output.s("outputPath")))
-            else
-                runCatching {
-                        d.clip.write(share, restore)
-                        d.expire()
+            if (restore && !d.isFile) {
+                Note("注意输入法云剪贴板风险。退到后台可能延迟清空。", Ochre)
+                if (d.seconds != 0)
+                    Strip {
+                        Note(if (d.seconds < 0) "请检查剪贴板" else "${d.seconds} 秒后清空", Blue)
+                        Act("立即清空") { d.expire(true) }
                     }
-                    .onSuccess { toast(ctx, if (restore) "已复制原文" else "已复制，可直接粘贴给 AI") }
-                    .onFailure { toast(ctx, "无法访问系统剪贴板") }
+            }
+            Act(
+                if (d.isFile) "分享文件" else if (restore) "安全复制原文" else "复制给 AI",
+                Modifier.fillMaxWidth(),
+                true,
+            ) {
+                if (d.isFile) send(File(d.output.s("outputPath")))
+                else
+                    runCatching {
+                            d.clip.write(share, restore)
+                            d.expire()
+                        }
+                        .onSuccess { toast(ctx, if (restore) "已复制原文" else "已复制，可直接粘贴给 AI") }
+                        .onFailure { toast(ctx, "无法访问系统剪贴板") }
+            }
+            Act(if (restore) "返回工作台" else "再脱敏一段", Modifier.fillMaxWidth()) { d.home() }
         }
-        Act(if (restore) "返回工作台" else "再脱敏一段", Modifier.fillMaxWidth()) { d.home() }
     }
 }
 

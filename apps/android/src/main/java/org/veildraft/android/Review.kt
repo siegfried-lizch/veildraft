@@ -112,6 +112,13 @@ fun Review(d: Desk) {
     var closed by remember { mutableStateOf(setOf(6, 7)) }
     var linking by remember { mutableStateOf(emptyList<Term>()) }
     val list = rememberLazyListState()
+    LaunchedEffect(d.reviewTask) {
+        if (d.reviewTask.isNotEmpty()) {
+            query = ""
+            closed = closed - 0
+            list.scrollToItem(0)
+        }
+    }
     var marked by remember { mutableStateOf("") }
     val motion =
         android.provider.Settings.Global.getFloat(
@@ -406,6 +413,26 @@ fun ReviewPanel(d: Desk) {
                 )
             }
         }
+        "残留拦截核对" -> {
+            DisposableEffect(d) {
+                onDispose { if (d.sheet != "残留拦截核对") d.hits = emptyList() }
+            }
+            var allow by remember { mutableStateOf(emptySet<String>()) }
+            Note("仅可放行已确认的公开信息，同一代号的所有位置将一并放行。")
+            for (hit in d.hits) {
+                Title(hit.s("original"))
+                Note(hit.s("location"))
+                Body(hit.s("snippet"))
+                val key = hit.s("allowKey")
+                if (key.isNotEmpty()) {
+                    Note(key)
+                    Act("确认公开", on = key in allow) {
+                        allow = if (key in allow) allow - key else allow + key
+                    }
+                } else Note(if (hit.b("regionConflict")) "请联动替换公共机构或保留地区名" else "不可放行，请返回核对", Danger)
+            }
+            Act("放行并重试", enabled = allow.isNotEmpty()) { d.export(allow) }
+        }
         "文档风险" -> {
             d.file?.optJSONObject("blockingError")?.let { Body(it.s("title"), Danger) }
             val names =
@@ -414,13 +441,20 @@ fun ReviewPanel(d: Desk) {
                     "WordRevisionsAndComments" to "修订与批注联动脱敏",
                     "PptEmbeddedWorkbooks" to "内嵌工作簿联动脱敏",
                     "WordEmbeddedWorkbooks" to "内嵌工作簿联动脱敏",
-                    "EmbeddedOle" to "请用电脑版剥离附件后重新导入",
+                    "EmbeddedOle" to "剥离仅影响导出件，还原时无法找回附件",
                     "ExcelFormulaCacheS1" to "公式重开时自动重算",
                     "ExistingTokenCollision" to "原文已有代号，请仔细核对",
                     "PublicAnchorForcedMask" to "公开基准强制遮罩",
                 )
             for (r in d.risks) {
                 Body(names[r] ?: "文档内的隐藏内容或缓存将自动处理")
+                if (r == "EmbeddedOle") {
+                    Act("剥离附件", on = d.policy["olePolicy"] != null) {
+                        d.policy = if ("olePolicy" in d.policy) d.policy - "olePolicy"
+                            else d.policy + ("olePolicy" to "StripEmbeddedOle")
+                        d.changed = true
+                    }
+                }
                 if (r == "ImagesPresent")
                     Strip {
                         for ((v, t) in

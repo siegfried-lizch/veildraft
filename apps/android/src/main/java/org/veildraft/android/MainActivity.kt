@@ -309,7 +309,7 @@ fun Strip(content: @Composable RowScope.() -> Unit) =
 @Composable
 fun Stack(content: @Composable ColumnScope.() -> Unit) =
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -392,7 +392,8 @@ fun App(d: Desk, pick: (String) -> Unit) {
                 }
         }
         Line()
-        Box(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        val stackPage = d.page in setOf(Page.Pick, Page.Match, Page.Import, Page.Settings, Page.Done)
+        Box(Modifier.weight(1f).padding(horizontal = if (stackPage) 0.dp else 16.dp)) {
             key(d.page) {
                 when (d.page) {
                     Page.Home -> Home(d, pick, ime)

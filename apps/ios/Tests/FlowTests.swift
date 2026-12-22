@@ -14,6 +14,24 @@ final class FlowTests: XCTestCase {
       throw problem
     }
   }
+  @MainActor func testRegionReview() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    s.text = "江苏省发展和改革委员会位于江苏省。"
+    s.inspect()
+    try await wait(s)
+    s.edit([["action": "toggle", "original": "江苏省", "selected": true]])
+    try await wait(s)
+    s.export()
+    try await wait(s)
+    XCTAssertEqual(s.panel, .residue)
+    XCTAssertEqual(s.hits.first?.str("original"), "江苏省发展和改革委员会")
+    XCTAssertEqual(s.hits.first?.str("allowKey"), "")
+    XCTAssertTrue(s.result.isEmpty)
+    s.reset()
+    XCTAssertTrue(s.hits.isEmpty)
+  }
   @MainActor func testStoreRoundTrip() async throws {
     let s = Store()
     s.start()

@@ -21,6 +21,49 @@ pub(super) struct QuickScan {
     pub(super) scan: Scan,
     text: bool,
     candidates: Vec<CandidateDto>,
+    review: Option<Review>,
+    requires_strip: bool,
+}
+// Keep only the latest failed export in the existing in-memory scan. The
+// updated plan already lives on Scan, so there is no second copy to retain.
+struct Review {
+    task: String,
+    version: u64,
+    hits: Zeroizing<Vec<u8>>,
+}
+impl Review {
+    fn new(task: &str, scan: &Scan, hits: &Value) -> CmdResult<Self> {
+        Ok(Self {
+            task: task.into(),
+            version: scan.plan.version(),
+            hits: Zeroizing::new(serde_json::to_vec(hits).map_err(|_| invalid())?),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReviewRequest {
+    quick_session_id: String,
+    task_id: String,
+    plan_version: u64,
+}
+pub(crate) fn review(state: &AppState, r: ReviewRequest) -> CmdResult<Value> {
+    let store = lock(&state.quick);
+    let expired = || CommandError::new(Code::Expired);
+    let s = store.scans.get(&r.quick_session_id).ok_or_else(expired)?;
+    let info = s
+        .review
+        .as_ref()
+        .filter(|v| v.task == r.task_id && v.version == r.plan_version)
+        .ok_or_else(expired)?;
+    s.scan.check_version(Some(info.version))?;
+    let hits: Value = serde_json::from_slice(&info.hits).map_err(|_| invalid())?;
+    if hits.is_null() {
+        Ok(json!({"plan":s.scan.summary()}))
+    } else {
+        Ok(json!({"hits":hits}))
+    }
 }
 impl Drop for QuickScan {
     fn drop(&mut self) {
@@ -83,6 +126,12 @@ fn item(m: &Meta, p: Option<&Payload>, memory: bool) -> Value {
     })
 }
 impl Store {
+    pub(crate) fn forget_review(&mut self) {
+        for s in self.scans.values_mut() {
+            s.review = None;
+            s.scan.reset_review();
+        }
+    }
     pub fn clear_views(&mut self) {
         self.scans.clear();
         self.restores.clear();
@@ -463,6 +512,8 @@ pub struct Inspect {
     source: Source,
     task_id: String,
     force_flow: Option<core::Direction>,
+    #[serde(default)]
+    supports_ole_review: bool,
 }
 fn new_project(state: &AppState) -> CmdResult<Project> {
     let mut p = Project::new("极速处理".into())?;
@@ -506,11 +557,13 @@ pub fn inspect(
         text,
         &mut progress,
     )?;
-    if state.mobile.is_some()
-        && dto
-            .files
-            .iter()
-            .any(|file| file.risks.iter().any(|risk| risk.category == "EmbeddedOle"))
+    // strip_ole also removes workbooks. Never offer it for mixed packages.
+    let risks = || dto.files.iter().flat_map(|f| &f.risks);
+    let ole = state.mobile.is_some() && risks().any(|r| r.category == "EmbeddedOle");
+    if ole
+        && (!r.supports_ole_review
+            || risks()
+                .any(|r| matches!(r.category, "WordEmbeddedWorkbooks" | "PptEmbeddedWorkbooks")))
     {
         return Err(CommandError::new(Code::EmbeddedOleBlocked));
     }
@@ -565,6 +618,9 @@ pub fn inspect(
         out["modelSkippedDueToLength"] = json!(count > 20000 && !lock(&m.runtime).allow_large);
     }
     let flow = core::detect_flow(mask.len(), restore.len(), paths.is_empty(), r.force_flow);
+    if ole && flow != "Mask" {
+        return Err(CommandError::new(Code::EmbeddedOleBlocked));
+    }
     out["detectedFlow"] = json!(flow);
     store.scans.clear();
     if flow == "Mixed" {
@@ -615,6 +671,8 @@ pub fn inspect(
                     scan,
                     text: text.is_some(),
                     candidates: dto.candidates,
+                    review: None,
+                    requires_strip: ole,
                 },
             );
         }
@@ -637,7 +695,35 @@ pub fn context(state: &AppState, r: Context) -> CmdResult<Value> {
         .get(&r.quick_session_id)
         .ok_or_else(|| CommandError::new(Code::Expired))?;
     let tag = s.scan.plan.tag(&r.original);
-    context_samples(&s.scan, &r.original, r.limit, r.offset, tag.as_deref())
+    let mut data = context_samples(&s.scan, &r.original, r.limit, r.offset, tag.as_deref())?;
+    // Review can discover text in parts absent from the initial document view.
+    if state.mobile.is_some() && data["totalOccurrences"] == 0 {
+        let mut count = 0;
+        let mut samples = Vec::new();
+        let replacement = tag.as_deref().unwrap_or("自动分配代号");
+        for o in &s.scan.plan.occurrences {
+            if o.source != "review" || o.word != r.original {
+                continue;
+            }
+            let Some(start) = o.snippet.find(&o.word) else {
+                continue;
+            };
+            count += 1;
+            if count <= r.offset || samples.len() >= r.limit.unwrap_or(3).min(200) {
+                continue;
+            }
+            let a = o.snippet[..start].encode_utf16().count();
+            samples.push(json!({
+                "location":o.location, "beforeSnippet":o.snippet,
+                "afterSnippet":o.snippet.replacen(&o.word,replacement,1),
+                "highlightStart":a, "highlightEnd":a+o.word.encode_utf16().count(),
+                "afterHighlightStart":a,"afterHighlightEnd":a+replacement.encode_utf16().count()
+            }));
+        }
+        data["totalOccurrences"] = json!(count);
+        data["samples"] = Value::Array(samples);
+    }
+    Ok(data)
 }
 
 #[derive(Deserialize)]
@@ -696,6 +782,17 @@ pub fn export(
         .scans
         .get_mut(&r.quick_session_id)
         .ok_or_else(|| CommandError::new(Code::Expired))?;
+    s.review = None;
+    if s.requires_strip
+        && !s.scan.files.iter().all(|file| {
+            r.file_policies
+                .iter()
+                .find(|p| p.file_id == file.file_id)
+                .is_some_and(|p| p.ole_policy.as_deref() == Some("StripEmbeddedOle"))
+        })
+    {
+        return Err(CommandError::new(Code::EmbeddedOleBlocked));
+    }
     let current: veildraft_core::model::GlobalRules = project::read_global_rules(state)?.into();
     if &current != s.base.rules() {
         return Err(CommandError::new(Code::PlanStale).detail("rescanRequired", true.into()));
@@ -711,6 +808,10 @@ pub fn export(
     let public = s
         .scan
         .allow(&r.confirmed_public_residue_allow, r.plan_version)?;
+    if state.mobile.is_some() {
+        // A public exception is valid only for this explicit retry.
+        s.scan.reset_review();
+    }
     let mut prepared = prepare_with_defaults(&s.scan, &r.file_policies, state.mobile.is_some())?;
     let mut texts = vec![];
     for (file, policy) in prepared.files.iter().zip(&mut prepared.policies) {
@@ -775,12 +876,62 @@ pub fn export(
     }
     progress.send("ScanningResidue", 0, 1, "正在复查文件残留", true);
     progress.check()?;
-    if state.mobile.is_some() {
-        plan.check_mobile_review(&opts)?;
+    if state.mobile.is_some()
+        && let Err(e) = plan.check_mobile_review(&opts)
+    {
+        if matches!(e, CoreError::Residue) {
+            let regions: BTreeSet<_> = plan
+                .occurrences
+                .iter()
+                .filter(|o| {
+                    o.source == "region"
+                        && (plan.selected(&o.word) || opts.included_regions.contains(&o.word))
+                })
+                .map(|o| normalized(&o.word))
+                .collect();
+            let mut seen = BTreeSet::new();
+            let hits: Vec<_> = plan
+                .occurrences
+                .iter()
+                .filter(|o| {
+                    o.source == "public"
+                        && !plan.selected(&o.word)
+                        && !opts.included_public.contains(&o.word)
+                        && seen.insert(&o.word)
+                })
+                .filter(|o| {
+                    let name = normalized(&o.word);
+                    regions.iter().any(|r| name.contains(r))
+                })
+                .map(|o| {
+                    json!({"original":o.word,"location":o.location,"snippet":o.snippet,
+                        "allowKey":null,"regionConflict":true})
+                })
+                .collect();
+            s.review = Some(Review::new(&r.task_id, &s.scan, &Value::Array(hits))?);
+            return Err(CommandError::new(Code::ResidueDetected)
+                .detail("planVersion", s.scan.plan.version().into()));
+        }
+        return Err(e.into());
     }
     let exported = match plan.preview(&project, &inputs(&prepared), &opts) {
         Ok(preview) => preview.commit(&mut project)?,
-        Err(e) => return Err(s.scan.error(e)),
+        Err(e) => {
+            let err = s.scan.error(e);
+            if state.mobile.is_some()
+                && matches!(err.code, Code::Candidates | Code::ResidueDetected)
+            {
+                let hits = err
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.get("hits"))
+                    .unwrap_or(&Value::Null);
+                if err.code == Code::Candidates || hits.is_array() {
+                    s.review = Some(Review::new(&r.task_id, &s.scan, hits)?);
+                }
+            }
+            return Err(err);
+        }
     };
     let (kind, title) = if s.text {
         (

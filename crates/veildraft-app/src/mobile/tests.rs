@@ -625,3 +625,192 @@ fn mask_presentation_embedded_workbook_by_default() {
     std::io::copy(&mut zip.by_name(part).unwrap(), &mut body).unwrap();
     assert!(body != xlsx);
 }
+
+fn with_parts(name: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let data = if name == "synthetic.pptx" {
+        include_bytes!("../../../../fixtures/ooxml/synthetic.pptx").to_vec()
+    } else {
+        fixture(name)
+    };
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(data)).unwrap();
+    for (path, bytes) in parts {
+        zip.start_file(*path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn mobile_review_snapshot_is_readonly_and_scoped() {
+    let t = Test::new();
+    let path = t.cache.join("inbox/new.docx");
+    fs::write(
+        &path,
+        with_parts(
+            "W01.docx",
+            &[("custom/extra.xml", "<x>电话13800138000。</x>".as_bytes())],
+        ),
+    )
+    .unwrap();
+    let scan = t.inspect(file(&path), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    let err = t.call("quick_export_masked", args.clone());
+    assert_eq!(err["error"]["code"], "ERR_REVIEW_CANDIDATES");
+    assert!(!err.to_string().contains("13800138000"));
+    let query = json!({"quickSessionId":args["quickSessionId"],"taskId":"export","planVersion":err["error"]["detail"]["planVersion"]});
+    let cmd = "quick_get_export_review";
+    for (key, bad) in [
+        ("quickSessionId", json!("other")),
+        ("taskId", json!("wrong")),
+        ("planVersion", args["planVersion"].clone()),
+        ("action", json!("edit")),
+    ] {
+        let mut q = query.clone();
+        q[key] = bad;
+        assert_eq!(t.call(cmd, q)["ok"], false);
+    }
+    let data = t.ok(cmd, query.clone());
+    assert!(data["plan"].to_string().contains("13800138000"));
+    assert_eq!(t.ok(cmd, query.clone()), data);
+    let context = json!({"quickSessionId":args["quickSessionId"],"original":"13800138000"});
+    let sample = t.ok("quick_get_context_samples", context.clone());
+    assert_eq!(sample["totalOccurrences"], 1);
+    assert_eq!(sample["samples"][0]["location"], "custom/extra.xml");
+    assert!(
+        sample["samples"][0]["beforeSnippet"]
+            .as_str()
+            .unwrap()
+            .contains("13800138000")
+    );
+    assert!(
+        !sample["samples"][0]["afterSnippet"]
+            .as_str()
+            .unwrap()
+            .contains("13800138000")
+    );
+    let mut next = context;
+    next["offset"] = json!(1);
+    assert_eq!(
+        t.ok("quick_get_context_samples", next)["samples"],
+        json!([])
+    );
+    assert!(
+        t.ok("quick_list_batches", json!({}))["batches"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    args["planVersion"] = query["planVersion"].clone();
+    let out = t.ok("quick_export_masked", args);
+    let output = fs::File::open(out["exportedFiles"][0]["outputPath"].as_str().unwrap()).unwrap();
+    let mut zip = zip::ZipArchive::new(output).unwrap();
+    if let Ok(mut part) = zip.by_name("custom/extra.xml") {
+        let mut bytes = String::new();
+        std::io::Read::read_to_string(&mut part, &mut bytes).unwrap();
+        assert!(!bytes.contains("13800138000"), "hidden part retained");
+    }
+    assert_eq!(t.call(cmd, query)["ok"], false);
+}
+
+#[test]
+fn release_only_after_residue_offer() {
+    let t = Test::new();
+    let path = t.cache.join("inbox/dirty.docx");
+    let word = "苏州市星屿零号置业发展有限公司";
+    fs::write(
+        &path,
+        with_parts(
+            "W01.docx",
+            &[(
+                "custom/extra.xml",
+                format!("<x secret='{word}'/>").as_bytes(),
+            )],
+        ),
+    )
+    .unwrap();
+    let scan = t.inspect(file(&path), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    let cmd = "quick_get_export_review";
+    let query = json!({"quickSessionId":args["quickSessionId"],"taskId":"export","planVersion":args["planVersion"]});
+    let err = t.call("quick_export_masked", args.clone());
+    assert_eq!(err["error"]["code"], "ERR_RESIDUE_DETECTED");
+    assert!(!err.to_string().contains(word));
+    let hits = t.ok(cmd, query.clone());
+    let hit = &hits["hits"][0];
+    assert_eq!(hit["original"], word);
+    assert_eq!(hit["location"], "custom/extra.xml");
+    assert!(hit["allowKey"].is_string());
+    args["confirmedPublicResidueAllow"] = json!([hit["allowKey"]]);
+    t.ok("quick_export_masked", args);
+    assert_eq!(t.call(cmd, query)["ok"], false);
+}
+
+#[test]
+fn region_conflict_is_never_releasable() {
+    let t = Test::new();
+    let scan = t.inspect(text("江苏省发展和改革委员会位于江苏省。"), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    let edit = |word: &str, version: &Value| {
+        t.ok("mask_plan_update",json!({"scanSessionId":scan["mask"]["quickSessionId"],"planVersion":version,"action":"toggle","original":word,"selected":true}))
+    };
+    args["planVersion"] = edit("江苏省", &args["planVersion"])["planVersion"].clone();
+    let err = t.call("quick_export_masked", args.clone());
+    assert!(!err.to_string().contains("江苏省"));
+    let query = json!({"quickSessionId":args["quickSessionId"],"taskId":"export","planVersion":args["planVersion"]});
+    let cmd = "quick_get_export_review";
+    let hit = &t.ok(cmd, query.clone())["hits"][0];
+    assert_eq!(hit["original"], "江苏省发展和改革委员会");
+    assert!(hit["allowKey"].is_null());
+    edit("江苏省发展和改革委员会", &args["planVersion"]);
+    assert_eq!(t.call(cmd, query)["ok"], false);
+}
+
+#[test]
+fn mobile_ole_requires_explicit_strip_and_preserves_source() {
+    let t = Test::new();
+    for (name, part) in [
+        ("W01.docx", "word/embeddings/oleObject1.bin"),
+        ("X01.xlsx", "xl/embeddings/oleObject1.bin"),
+        ("synthetic.pptx", "ppt/embeddings/oleObject1.bin"),
+    ] {
+        let path = t.cache.join("inbox").join(name);
+        let bytes = with_parts(name, &[(part, b"synthetic")]);
+        fs::write(&path, &bytes).unwrap();
+        let params = json!({"taskId":"scan","source":file(&path),"supportsOleReview":true});
+        let scan = t.ok("quick_inspect_input", params.clone());
+        let mut args = export_args(&scan["mask"]);
+        assert_eq!(
+            t.call("quick_export_masked", args.clone())["error"]["code"],
+            "ERR_EMBEDDED_OLE_BLOCKED"
+        );
+        args["filePolicies"] =
+            json!([{"fileId":scan["mask"]["files"][0]["fileId"],"olePolicy":"StripEmbeddedOle"}]);
+        let result = t.ok("quick_export_masked", args);
+        let out =
+            fs::File::open(result["exportedFiles"][0]["outputPath"].as_str().unwrap()).unwrap();
+        assert!(zip::ZipArchive::new(out).unwrap().by_name(part).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    let path = t.cache.join("inbox/mixed.docx");
+    let params = json!({"taskId":"scan","source":file(&path),"supportsOleReview":true});
+    let part = ("word/embeddings/oleObject1.bin", b"synthetic".as_slice());
+    fs::write(
+        &path,
+        with_parts(
+            "W01.docx",
+            &[
+                part,
+                (
+                    "word/embeddings/book.xlsx",
+                    include_bytes!("../../../../fixtures/ooxml/synthetic.xlsx"),
+                ),
+            ],
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        t.call("quick_inspect_input", params)["error"]["code"],
+        "ERR_EMBEDDED_OLE_BLOCKED"
+    );
+}
