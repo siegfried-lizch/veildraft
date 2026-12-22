@@ -9,6 +9,6 @@ publish.workspace = true
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
-veildraft-app = { path = "../veildraft-app", version = "1.0.0" }
+veildraft-app = { path = "../veildraft-app", version = "1.0.1" }
 serde_json = "1"
 zeroize = "1"

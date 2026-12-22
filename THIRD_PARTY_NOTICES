@@ -1,4 +1,4 @@
-VeilDraft 1.0.0
+VeilDraft 1.0.1
 Third-party licenses and acknowledgements. Personal contact addresses omitted in this index.
 
 VeilDraft · 桌面组件声明
@@ -72,7 +72,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-VeilDraft 1.0.0 · 加密映射本和 CLI 组件
+VeilDraft 1.0.1 · 加密映射本和 CLI 组件
 含本阶段新增的构建和测试依赖。多许可组件按下列许可使用。
 Apache License 2.0（全文见随附 LICENSE）
 aead 0.6.1, age 0.13.0, age-core 0.13.0, arc-swap 1.9.5, arrayvec 0.7.9, base16ct 1.0.0, base64

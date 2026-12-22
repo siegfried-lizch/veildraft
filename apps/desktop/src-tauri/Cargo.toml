@@ -1,12 +1,12 @@
 [package]
 name = "veildraft"
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-veildraft-app = { path = "../../../crates/veildraft-app", version = "1.0.0" }
+veildraft-app = { path = "../../../crates/veildraft-app", version = "1.0.1" }
 veildraft-core = { workspace = true, features = ["pdf"] }
 tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6"] }
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +24,6 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
 unicode-normalization = "0.1"
-veildraft-ner = { path = "../../../crates/veildraft-ner", version = "1.0.0" }
+veildraft-ner = { path = "../../../crates/veildraft-ner", version = "1.0.1" }
 roxmltree = "0.21"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

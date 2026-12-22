@@ -3,13 +3,13 @@ members = ["support/physical-memory", "support/user-dpapi", "support/dom_query",
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-veildraft-core = { path = "crates/veildraft-core", version = "1.0.0", default-features = false }
+veildraft-core = { path = "crates/veildraft-core", version = "1.0.1", default-features = false }
 
 [profile.release]
 strip = "symbols"

@@ -874,7 +874,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "app_get_bootstrap":
       return {
-        appVersion: "1.0.0",
+        appVersion: "1.0.1",
         selfCheckPassed: true,
         storageMode: "Standard",
         dataDirDisplay: "/Users/demo/Library/Application Support/org.veildraft.desktop",
@@ -1412,7 +1412,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         suggestedNewDirName: conflict ? `${dirName}_导入` : dirName,
         sourceRevision: 12,
         exportedAt: t0 - 5400,
-        exportedByAppVersion: "1.0.0",
+        exportedByAppVersion: "1.0.1",
         entityCount: 46,
         activeEntityCount: 42,
         retiredEntityCount: 4,

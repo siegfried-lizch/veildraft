@@ -46,4 +46,4 @@ name = "ner_eval"
 required-features = ["ner-eval"]
 
 [target.'cfg(windows)'.dependencies]
-user-dpapi = { path = "../../support/user-dpapi", version = "1.0.0" }
+user-dpapi = { path = "../../support/user-dpapi", version = "1.0.1" }
