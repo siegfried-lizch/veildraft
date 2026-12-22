@@ -1,0 +1,266 @@
+import XCTest
+
+@testable import VeilDraft
+
+final class FlowTests: XCTestCase {
+  @MainActor func wait(_ s: Store) async throws {
+    for _ in 0..<600 {
+      if s.busy.isEmpty { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertTrue(s.busy.isEmpty)
+    if let problem = s.error {
+      XCTFail(problem.info.str("code") + problem.info.str("title"))
+      throw problem
+    }
+  }
+  @MainActor func testStoreRoundTrip() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    XCTAssertEqual(s.prefs.str("recognitionMode"), "localLite")
+    XCTAssertEqual(s.prefs.str("retention"), "Days7")
+    let original = "甲方星屿零号示例公司向李律师支付1,234.56元。"
+    s.text = original
+    s.inspect()
+    try await wait(s)
+    XCTAssertEqual(s.page, .mask)
+    if s.engine.str("activeMode") != "localLite" {
+      XCTAssertTrue(s.engine.str("degradedReason").contains("内存紧张"))
+      XCTAssertFalse(s.hint.isEmpty)
+    }
+    let row = try XCTUnwrap(Term.rows(s.mask, []).first)
+    s.context(row.raw)
+    try await wait(s)
+    XCTAssertFalse(s.samples.isEmpty)
+    s.edit([row.change(false)])
+    try await wait(s)
+    s.edit([row.change(true)])
+    try await wait(s)
+    s.export()
+    try await wait(s)
+    XCTAssertEqual(s.page, .done)
+    let masked = s.result.str("maskedText")
+    XCTAssertFalse(masked.isEmpty)
+    XCTAssertNotEqual(original, masked)
+    XCTAssertTrue(s.result.str("maskedTextForAi").hasPrefix("【脱敏代号说明】"))
+    let batch = s.result.obj("batch")
+    XCTAssertFalse(batch.str("batchId").isEmpty)
+    s.reset()
+    s.text = masked
+    XCTAssertTrue(s.label)
+    s.preview(makeTarget(batch, false))
+    try await wait(s)
+    XCTAssertEqual(s.page, .restore)
+    XCTAssertTrue(s.selected.isEmpty)
+    s.export()
+    try await wait(s)
+    XCTAssertEqual(s.result.str("restoredText"), original)
+    s.reset()
+    s.manage("quick_delete_batch", ["batchId": batch.str("batchId")])
+    try await wait(s)
+  }
+  @MainActor func testOfficeAndMarkdown() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    let md = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md")
+    try "# 合同\n甲方星屿零号示例公司向李律师支付1,234.56元。".write(to: md, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: md) }
+    var urls = [md]
+    for name in ["W01.docx", "X01.xlsx", "synthetic.csv", "synthetic.pptx"] {
+      urls.append(
+        try XCTUnwrap(Bundle(for: FlowTests.self).url(forResource: name, withExtension: nil)))
+    }
+    for url in urls {
+      let original = try Data(contentsOf: url)
+      s.receive(url)
+      try await wait(s)
+      XCTAssertEqual(s.page, .mask, url.pathExtension)
+      s.export()
+      try await wait(s)
+      let file = try XCTUnwrap(s.result.list("exportedFiles").first)
+      XCTAssertTrue(file.yes("residueScanPassed"), url.pathExtension)
+      XCTAssertTrue(try Data(contentsOf: url) == original)
+      let batch = s.result.obj("batch")
+      let out = URL(fileURLWithPath: file.str("outputPath"))
+      let returned = URL.temporaryDirectory.appendingPathComponent(out.lastPathComponent)
+      try FileManager.default.copyItem(at: out, to: returned)
+      defer { try? FileManager.default.removeItem(at: returned) }
+      s.reset()
+      s.target = makeTarget(batch, false)
+      s.receive(returned)
+      try await wait(s)
+      XCTAssertEqual(s.page, .restore, url.pathExtension)
+      s.export()
+      try await wait(s)
+      let restored = try Data(contentsOf: URL(fileURLWithPath: s.result.str("outputPath")))
+      XCTAssertFalse(restored.isEmpty)
+      if ["md", "csv"].contains(url.pathExtension) {
+        XCTAssertTrue(original == restored, url.pathExtension)
+      }
+      s.reset()
+      s.manage("quick_delete_batch", ["batchId": batch.str("batchId")])
+      try await wait(s)
+    }
+  }
+  @MainActor func testFileRoundTrip() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    let original = "甲方星屿零号示例公司向李律师支付1,234.56元。"
+    let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+    try original.write(to: url, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: url) }
+    s.receive(url)
+    try await wait(s)
+    XCTAssertEqual(s.page, .mask)
+    let privateFile = try XCTUnwrap(s.path)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    s.export()
+    try await wait(s)
+    let file = try XCTUnwrap(s.result.list("exportedFiles").first)
+    let output = URL(fileURLWithPath: file.str("outputPath"))
+    let masked = try String(contentsOf: output, encoding: .utf8)
+    XCTAssertNotEqual(original, masked)
+    let batch = s.result.obj("batch")
+    let returned = URL.temporaryDirectory.appendingPathComponent(output.lastPathComponent)
+    try FileManager.default.copyItem(at: output, to: returned)
+    defer { try? FileManager.default.removeItem(at: returned) }
+    s.reset()
+    s.target = makeTarget(batch, false)
+    s.receive(returned)
+    try await wait(s)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: privateFile.path))
+    XCTAssertEqual(s.page, .restore)
+    s.export()
+    try await wait(s)
+    XCTAssertEqual(
+      try String(contentsOfFile: s.result.str("outputPath"), encoding: .utf8), original)
+    s.reset()
+    s.manage("quick_delete_batch", ["batchId": batch.str("batchId")])
+    try await wait(s)
+  }
+  func testTransfer() throws {
+    let fm = FileManager.default
+    let dir = try DeviceSecret.privateDirectory(
+      fm.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    defer { try? fm.removeItem(at: dir) }
+    XCTAssertTrue(
+      try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    let src = dir.appendingPathComponent("a.txt")
+    try Data("稿纸".utf8).write(to: src)
+    let before = Set(try Transfer.pending())
+    try Transfer.send(src, name: "b.txt", text: true)
+    let folder = try XCTUnwrap(Set(try Transfer.pending()).subtracting(before).first)
+    let (dst, text) = try Transfer.consume(folder, into: dir)
+    XCTAssertTrue(text)
+    XCTAssertEqual(try Data(contentsOf: dst), Data("稿纸".utf8))
+    XCTAssertFalse(fm.fileExists(atPath: folder.path))
+    XCTAssertThrowsError(try Transfer.copy(src, into: dir, name: "b.txt"))
+    let link = dir.appendingPathComponent("link.txt")
+    try fm.createSymbolicLink(at: link, withDestinationURL: src)
+    XCTAssertThrowsError(try Transfer.copy(link, into: dir, name: "c.txt"))
+    for name in ["../b.txt", "a/b.txt", "a.pdf", "a.jpg", "a.xlsm", "a.doc", "a\0.txt"] {
+      XCTAssertThrowsError(try Transfer.check(name))
+    }
+    let h = try FileHandle(forWritingTo: src)
+    try h.truncate(atOffset: (128 << 20) + 1)
+    try h.close()
+    XCTAssertThrowsError(try Transfer.copy(src, into: dir, name: "c.txt"))
+    XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent("c.txt").path))
+  }
+  func testTransferredTextEncodings() throws {
+    let src = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: src) }
+    let text = "测试段落\n第二行"
+    for enc in [String.Encoding.utf8, .utf16] {
+      try text.write(to: src, atomically: true, encoding: enc)
+      XCTAssertEqual(try Transfer.readText(src), text)
+    }
+    try PropertyListSerialization.data(fromPropertyList: text, format: .binary, options: 0).write(
+      to: src)
+    XCTAssertEqual(try Transfer.readText(src), text)
+    try NSKeyedArchiver.archivedData(withRootObject: text as NSString, requiringSecureCoding: true)
+      .write(to: src)
+    XCTAssertEqual(try Transfer.readText(src), text)
+    try PropertyListSerialization.data(fromPropertyList: [text], format: .binary, options: 0).write(
+      to: src)
+    XCTAssertThrowsError(try Transfer.readText(src))
+  }
+  func testSingleFileLimits() throws {
+    XCTAssertEqual(try Transfer.check("项目.veildraft-pack"), 64 << 20)
+    for ext in Transfer.documents { XCTAssertEqual(try Transfer.check("文件." + ext), 128 << 20) }
+  }
+  @MainActor func testPrivacy() throws {
+    let now = Date()
+    let p = Clipboard.options(now)
+    XCTAssertEqual(p[.localOnly] as? Bool, true)
+    XCTAssertEqual(p[.expirationDate] as? Date, now.addingTimeInterval(120))
+    Shield.shared.show()
+    XCTAssertTrue(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap {
+        $0.windows
+      }.contains { !$0.isHidden && $0.windowLevel > .alert })
+    Shield.shared.hide()
+    let info = try XCTUnwrap(Bundle.main.infoDictionary)
+    XCTAssertFalse(info.yes("LSSupportsOpeningDocumentsInPlace"))
+    XCTAssertFalse(info.yes("UIFileSharingEnabled"))
+    XCTAssertTrue(info.yes("ITSAppUsesNonExemptEncryption"))
+    XCTAssertEqual(boundaries.count, 5)
+    XCTAssertEqual(
+      Problem(["code": "ERR_DOCUMENT_RISK", "detail": ["reason": "Overlap"]]).action, .dismiss)
+    XCTAssertEqual(
+      Problem(["code": "ERR_CONFLICT", "detail": ["reason": "Images"]]).action, .risks)
+  }
+  @MainActor func testLongAndBlocked() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    s.text = String(repeating: "甲", count: 20001)
+    s.inspect()
+    try await wait(s)
+    XCTAssertTrue(s.large)
+    XCTAssertEqual(s.engine.str("activeMode"), "ruleOnly")
+    s.reset()
+    let files = try XCTUnwrap(s.files)
+    let sample = files.appendingPathComponent(UUID().uuidString + ".docx")
+    try Data("synthetic".utf8).write(to: sample)
+    s.path = sample
+    s.failure(Problem(["code": "ERR_EMBEDDED_OLE_BLOCKED", "title": "文档含内嵌附件"]))
+    await withCheckedContinuation { c in Bus.queue.async { c.resume() } }
+    XCTAssertNil(s.path)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: sample.path))
+    XCTAssertEqual(s.error?.action, .risks)
+  }
+  @MainActor func testSystemInboxRejectAndClean() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    let inbox = URL.documentsDirectory.appendingPathComponent("Inbox")
+    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+    let file = inbox.appendingPathComponent(UUID().uuidString + ".pdf")
+    try Data("synthetic".utf8).write(to: file)
+    s.receive(file)
+    do { try await waitForRejection(s) } catch { XCTFail("拦截未生效") }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertEqual(s.error?.info.str("title"), "手机端暂不支持处理 PDF 文件")
+  }
+  @MainActor func waitForRejection(_ s: Store) async throws {
+    for _ in 0..<100 {
+      if s.error != nil { return }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw Transfer.Failure.file
+  }
+  func testLicenseAndKey() throws {
+    let first = try DeviceSecret.load()
+    XCTAssertEqual(first.count, 32)
+    XCTAssertTrue(try first == DeviceSecret.load())
+    let file = try XCTUnwrap(
+      Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: nil))
+    let value = try Bus.call("app_read_notices").str("noticesText")
+    XCTAssertTrue(try Data(value.utf8) == Data(contentsOf: file))
+    XCTAssertTrue(value.contains("Eigen") && value.contains("MPL v2.0"))
+  }
+}

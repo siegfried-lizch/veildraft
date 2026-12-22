@@ -1,0 +1,63 @@
+import XCTest
+
+final class Interaction: XCTestCase {
+  @MainActor func testWork() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 20), title)
+      button.tap()
+    }
+    func capture(_ page: String) {
+      let shot = XCTAttachment(screenshot: app.screenshot())
+      shot.name = page
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    tap("设置")
+    capture("设置")
+    tap("工作台")
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+    editor.typeText("13800138000")
+    tap("开始识别")
+    XCTAssertTrue(app.buttons["一键脱敏"].waitForExistence(timeout: 20))
+    capture("核对")
+    tap("一键脱敏")
+    XCTAssertTrue(app.buttons["复制给 AI"].waitForExistence(timeout: 20))
+    capture("完成")
+    tap("系统分享")
+    sleep(2)
+    capture("分享菜单")
+    let ext = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "素稿"))
+      .firstMatch
+    if !ext.waitForExistence(timeout: 4) {
+      let more = app.buttons["更多"].firstMatch
+      if more.exists { more.tap() }
+    }
+    XCTAssertTrue(ext.waitForExistence(timeout: 6))
+    ext.tap()
+    XCTAssertTrue(app.staticTexts["已转交素稿，请打开素稿继续"].waitForExistence(timeout: 8))
+    capture("转交")
+    tap("知道了")
+    tap("再脱敏一段")
+    if !app.buttons["确认还原"].waitForExistence(timeout: 9) {
+      let record = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "粘贴文字")).firstMatch
+      XCTAssertTrue(record.waitForExistence(timeout: 5))
+      record.tap()
+    }
+    tap("确认还原")
+    XCTAssertTrue(app.buttons["安全复制原文"].waitForExistence(timeout: 10))
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "13800138000")).firstMatch
+        .exists)
+    capture("还原")
+    tap("返回")
+    tap("记录")
+    XCTAssertTrue(app.buttons["导出还原钥匙"].firstMatch.waitForExistence(timeout: 10))
+    capture("记录")
+  }
+}
