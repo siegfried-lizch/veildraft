@@ -1,5 +1,11 @@
 # VeilDraft 代码签名政策
 
+## v1.0.1
+
+macOS arm64 的 VeilDraft.app、PDFium、ONNX Runtime 和 DMG 均由同一团队使用 Developer ID Application 证书签名，启用了硬化运行时和安全时间戳。应用和 DMG 分别通过 Apple 公证并装订票据。发行 ZIP 包含已装订的应用。解压后的应用与 DMG 均通过 Gatekeeper 检查。v1.0.0 保持原有临时签名。
+
+Windows x64 便携包仍未签名，SmartScreen 可能显示未知发布者。请从 [GitHub Releases](https://github.com/siegfried-lizch/veildraft/releases) 获取对应版本的安装包和 `SHA256SUMS`，核对下载文件的 SHA-256。
+
 ## v1.0.0
 
 [发行工作流](../.github/workflows/release.yml)在 GitHub Actions 的 Windows x64 原生主机上从 `v1.0.0` 标签构建便携包，并在独立目录解压、启动和自检。
@@ -15,7 +21,7 @@
 
 ## macOS 正式构建与验收
 
-[本地打包脚本](../scripts/package-macos.sh)支持 Developer ID Application 签名和 Apple 公证。正式流程尚待使用发布证书实测，已发布的 v1.0.0 文件没有变更。默认构建仍使用临时签名，设置 `VEILDRAFT_MAC_DEVELOPMENT=1` 仅供本机开发验包。这两种模式都不能作为正式公证的证明。
+[本地打包脚本](../scripts/package-macos.sh)支持 Developer ID Application 签名和 Apple 公证。默认构建仍使用临时签名，设置 `VEILDRAFT_MAC_DEVELOPMENT=1` 仅供本机开发验包。这两种模式都不能作为正式公证的证明。
 
 维护者在 Apple Silicon 上按 [构建说明](../README.md) 准备双模型和依赖。在钥匙串中配置与私钥配对的有效 Developer ID Application 证书，按 [Apple 公证说明](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) 用 `xcrun notarytool store-credentials` 交互保存凭据。不要将密码、私钥或回执放入源码、命令行参数或发行附件。
 
