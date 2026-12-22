@@ -212,6 +212,27 @@ pub enum Ner {
     Failed(RecognitionMode),
 }
 
+// iOS may retain freed pages for seconds. Serialize model loading with
+// password operations, including when a background load was just cancelled.
+#[cfg(target_os = "ios")]
+pub(crate) static LARGE_ALLOCATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn wait_for_headroom(
+    reserve: u64,
+    mut resident: impl FnMut() -> Option<u64>,
+    mut retry: impl FnMut() -> bool,
+) -> bool {
+    const BUDGET: u64 = 550_000_000;
+    while resident().is_none_or(|rss| rss.saturating_add(reserve) > BUDGET) {
+        if !retry() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    true
+}
+
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn configure(state: &AppState, mode: RecognitionMode) {
@@ -244,10 +265,17 @@ fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
         .map_or(4, |m| if lock(&m.runtime).single_thread { 1 } else { 2 });
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| {
-            veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &|| {
+            let current = || {
                 ticket.elapsed() < TIMEOUT
                     && matches!(&*lock(&slot),Ner::Loading(_,t) if Arc::ptr_eq(t,&ticket))
-            })
+            };
+            #[cfg(target_os = "ios")]
+            let _guard = lock(&LARGE_ALLOCATION);
+            #[cfg(target_os = "ios")]
+            if !wait_for_headroom(355_000_000, physical_memory::resident_bytes, current) {
+                return Err(veildraft_core::Error::Invalid);
+            }
+            veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &current)
         });
         let mut status = lock(&slot);
         if matches!(&*status,Ner::Loading(_,t) if Arc::ptr_eq(t,&ticket)) {
@@ -464,6 +492,27 @@ mod tests {
             data: Ok(root.into()),
         })
     }
+    #[test]
+    fn memory_budget_accounts_for_delayed_reclamation() {
+        let mut readings = [301_000_000, 195_000_000].into_iter();
+        assert!(wait_for_headroom(
+            355_000_000,
+            || Some(readings.next().unwrap()),
+            || true
+        ));
+        assert!(!wait_for_headroom(
+            355_000_000,
+            || Some(195_000_001),
+            || false
+        ));
+        assert!(!wait_for_headroom(285_000_000, || None, || false));
+        assert!(wait_for_headroom(
+            285_000_000,
+            || Some(265_000_000),
+            || false
+        ));
+    }
+
     #[test]
     fn memory_boundary_and_migration() {
         let mut inv = Inventory {

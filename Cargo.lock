@@ -3356,6 +3356,7 @@ dependencies = [
 name = "physical-memory"
 version = "1.0.1"
 dependencies = [
+ "libc",
  "windows-sys 0.61.2",
 ]
 

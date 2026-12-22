@@ -188,6 +188,31 @@ impl Bus {
                 return self.init(v, key);
             }
             let s = self.session()?;
+            #[cfg(target_os = "ios")]
+            let _guard = if matches!(
+                r.cmd,
+                Command::PackInspectReadonly
+                    | Command::QuickImportKeyFile
+                    | Command::QuickExportKeyFile
+            ) {
+                // Drop the model before scrypt. The next scan reloads it on demand.
+                s.release();
+                let guard = lock(&settings::LARGE_ALLOCATION);
+                let start = std::time::Instant::now();
+                if !settings::wait_for_headroom(
+                    285_000_000,
+                    physical_memory::resident_bytes,
+                    || start.elapsed() < std::time::Duration::from_secs(2),
+                ) {
+                    return Err(Failure::Mobile(
+                        "ERR_MOBILE_MEMORY_EXCEEDED",
+                        "手机当前可用内存不足",
+                    ));
+                }
+                Some(guard)
+            } else {
+                None
+            };
             with_credentials(s.device.clone(), || s.dispatch(r.cmd, v))
         })();
         match result {

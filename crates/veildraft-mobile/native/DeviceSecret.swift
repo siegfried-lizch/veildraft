@@ -6,6 +6,7 @@ enum DeviceSecret {
         case keychain(OSStatus)
         case malformedKey
         case backupExclusion
+        case invalidDirectory
     }
 
     static func privateDirectory(_ directory: URL) throws -> URL {
@@ -17,7 +18,11 @@ enum DeviceSecret {
         guard try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
             throw Failure.backupExclusion
         }
-        return root
+        // Foundation may spell the container as /var/... even after resolving
+        // symlinks. Rust checks each ancestor, so pass the POSIX path after creation.
+        guard let path = realpath(root.path, nil) else { throw Failure.invalidDirectory }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
 
     /// Run off the UI thread. Wipe the result and the serialized request after vd_call.

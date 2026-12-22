@@ -75,3 +75,28 @@ fn available_is_not_free_or_installed() {
         assert_eq!(mem_available(input), None);
     }
 }
+
+/// Current process RSS, including pages awaiting reclamation after a large free.
+#[cfg(target_os = "ios")]
+pub fn resident_bytes() -> Option<u64> {
+    // mach_init.h defines mach_task_self() as this process-local send right.
+    unsafe extern "C" {
+        static mach_task_self_: libc::mach_port_t;
+    }
+    let mut info = std::mem::MaybeUninit::<libc::mach_task_basic_info>::uninit();
+    let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
+    // SAFETY: the flavor, output layout and count match. The kernel writes
+    // synchronously and we only read the field after a complete response.
+    unsafe {
+        let status = libc::task_info(
+            mach_task_self_,
+            libc::MACH_TASK_BASIC_INFO,
+            info.as_mut_ptr().cast(),
+            &mut count,
+        );
+        if status != libc::KERN_SUCCESS || count != libc::MACH_TASK_BASIC_INFO_COUNT {
+            return None;
+        }
+        Some(info.assume_init().resident_size)
+    }
+}
