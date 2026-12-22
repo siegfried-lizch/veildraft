@@ -11,19 +11,6 @@ use veildraft_core::vault::ExposeSecret;
 
 const SAMPLE: &str = "甲方星屿零号示例公司（以下简称“星屿零号”）与虚拟人甲签订本合成协议。\n星屿零号应于十日内付款。\n";
 
-fn temp() -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "veildraft-desktop-flow-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&d).unwrap();
-    d
-}
-
 fn state(dir: &std::path::Path) -> AppState {
     AppState::new(Boot {
         self_check: true,
@@ -134,8 +121,9 @@ fn project_word_drop_survives_create_lock_and_unlock() {
 
 #[test]
 fn mask_export_restore_roundtrip_through_shell() {
-    let dir = temp();
-    let s = state(&dir);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let s = state(dir);
     let recovery = create(&s);
     let src = dir.join("合成协议.txt");
     fs::write(&src, SAMPLE).unwrap();
@@ -327,13 +315,13 @@ fn mask_export_restore_roundtrip_through_shell() {
     assert!(list[0].is_active && list[0].has_master_key && list[0].has_project_file);
     let history = vault_list_history(&s, None).unwrap();
     assert!(!history.backups.is_empty() && history.backups.len() <= 11);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn entity_rules_and_merge_go_through_core() {
-    let dir = temp();
-    let s = state(&dir);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let s = state(dir);
     create(&s);
     let add = |full: &str| {
         entity_add(
@@ -421,7 +409,6 @@ fn entity_rules_and_merge_go_through_core() {
         serde_json::from_value(serde_json::json!({"dirName": "../逃逸", "name": "合成", "password": "合成口令", "rememberMode": "Disabled", "applyGlobalRules": false})).unwrap(),
     );
     assert_eq!(bad_dir.err().unwrap().code, Code::InvalidInput);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -438,10 +425,11 @@ fn broken_portable_dir_blocks_every_data_command() {
         vault_list_projects(&s).err().unwrap().code,
         Code::PortableDirBroken
     );
+    let root = tempfile::tempdir().unwrap();
     let failed = AppState::new(Boot {
         self_check: false,
         mode: StorageMode::Standard,
-        data: Ok(temp()),
+        data: Ok(root.path().to_path_buf()),
     });
     assert_eq!(
         vault_list_projects(&failed).err().unwrap().title,
@@ -458,8 +446,9 @@ fn mode_dto_is_contract_spelling() {
 fn failed_export_releases_session_and_all_caches_without_writing() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let dir = temp();
-        let s = state(&dir);
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let s = state(dir);
         create(&s);
         let src = dir.join("合成协议.txt");
         fs::write(&src, "应付货款120元").unwrap();
@@ -493,7 +482,6 @@ fn failed_export_releases_session_and_all_caches_without_writing() {
                 && lock(&s.outputs).is_empty()
                 && lock(&s.tasks).is_empty()
         );
-        fs::remove_dir_all(dir).unwrap();
         tx.send(()).unwrap();
     });
     rx.recv_timeout(std::time::Duration::from_secs(30))
@@ -502,7 +490,8 @@ fn failed_export_releases_session_and_all_caches_without_writing() {
 
 #[test]
 fn failed_restore_retains_no_task() {
-    let s = state(&temp());
+    let root = tempfile::tempdir().unwrap();
+    let s = state(root.path());
     let req = serde_json::from_value(
         serde_json::json!({"source":{"kind":"File","path":"合成.xls"},"taskId":"bad"}),
     )
@@ -621,8 +610,9 @@ fn unreadable_template_cannot_overwrite_project_rules() {
 
 #[test]
 fn review_choices_survive_pre_registration_preview_and_disk_export() {
-    let dir = temp();
-    let s = state(&dir);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let s = state(dir);
     create(&s);
     let src = dir.join("本批核对.txt");
     let original = "桐梦有限公司，王总，雾笺市国资委。";
@@ -676,7 +666,6 @@ fn review_choices_survive_pre_registration_preview_and_disk_export() {
     );
     assert_eq!(fs::read_to_string(src).unwrap(), original);
     drop(s);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
