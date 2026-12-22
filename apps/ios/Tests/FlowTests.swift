@@ -233,17 +233,32 @@ final class FlowTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: sample.path))
     XCTAssertEqual(s.error?.action, .risks)
   }
-  @MainActor func testSystemInboxRejectAndClean() async throws {
+  @MainActor func testRejectPreservesOriginal() async throws {
+    let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+    let original = Data("synthetic".utf8)
+    try original.write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try await rejectPDF(file)
+    XCTAssertEqual(try Data(contentsOf: file), original)
+  }
+  // Only the system can deliver files to Documents/Inbox on a physical device.
+  #if targetEnvironment(simulator)
+    @MainActor func testSystemInboxRejectAndClean() async throws {
+      let inbox = URL.documentsDirectory.appendingPathComponent("Inbox")
+      try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+      let file = inbox.appendingPathComponent(UUID().uuidString + ".pdf")
+      try Data("synthetic".utf8).write(to: file)
+      defer { try? FileManager.default.removeItem(at: file) }
+      try await rejectPDF(file)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+  #endif
+  @MainActor func rejectPDF(_ file: URL) async throws {
     let s = Store()
     s.start()
     try await wait(s)
-    let inbox = URL.documentsDirectory.appendingPathComponent("Inbox")
-    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-    let file = inbox.appendingPathComponent(UUID().uuidString + ".pdf")
-    try Data("synthetic".utf8).write(to: file)
     s.receive(file)
-    do { try await waitForRejection(s) } catch { XCTFail("拦截未生效") }
-    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    try await waitForRejection(s)
     XCTAssertEqual(s.error?.info.str("title"), "手机端暂不支持处理 PDF 文件")
   }
   @MainActor func waitForRejection(_ s: Store) async throws {
