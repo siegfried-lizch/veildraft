@@ -2731,6 +2731,14 @@ Apache-2.0 全文见随附 LICENSE。组件指纹、训练与变更详见 DATA_P
 Microsoft ONNX Runtime 1.23.2 CPU
 https://github.com/microsoft/onnxruntime
 
+桌面和移动端使用 Microsoft 发布的 ONNX Runtime 1.23.2 预编译库。
+其中包含 Eigen（MPL v2.0）。VeilDraft 未修改 Eigen 源码。许可全文见下方 Eigen 一节。
+ONNX Runtime 上游声明
+https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt
+ONNX Runtime 固定的 Eigen 版本及对应源码
+https://github.com/microsoft/onnxruntime/blob/v1.23.2/cmake/deps.txt#L24
+https://github.com/eigen-mirror/eigen/tree/1d8b82b07408
+
 LICENSE
 MIT License
 

@@ -28,7 +28,8 @@ def manifest():
     notices = (ROOT / "THIRD_PARTY_NOTICES").read_text(encoding="utf8")
     for label in ("HFL chinese-roberta-wwm-ext ", "HFL chinese-roberta-wwm-ext-large ",
                   "tokenizers 0.21.4", "ort-sys 2.0.0-rc.10",
-                  "Microsoft ONNX Runtime 1.23.2 CPU", "ThirdPartyNotices.txt"):
+                  "Microsoft ONNX Runtime 1.23.2 CPU", "ThirdPartyNotices.txt",
+                  "https://github.com/eigen-mirror/eigen/tree/1d8b82b07408"):
         if label not in notices:
             raise SystemExit("请补齐组件声明 " + label)
     for mode in MODES:
@@ -55,6 +56,13 @@ def assets(source, runtime):
         data = path.read_bytes()
         if sha256(data).hexdigest() != digest:
             raise SystemExit("组件指纹不匹配 " + name)
+        if name == "ThirdPartyNotices.txt":
+            # Compare the full Eigen section against the hash-verified ORT distribution.
+            upstream = data.decode("utf8").replace("\r\n", "\n")
+            eigen = next((part.strip() for part in upstream.split("\n_____\n")
+                          if part.strip().startswith("Eigen\n\nMPL v2.0\n")), None)
+            if not eigen or eigen not in (ROOT / "THIRD_PARTY_NOTICES").read_text(encoding="utf8"):
+                raise SystemExit("请完整保留 ONNX Runtime 随附的 Eigen 许可声明")
         if name in ("LICENSE", "ThirdPartyNotices.txt"):
             name = "ONNXRuntime-" + name
         files[name] = data
