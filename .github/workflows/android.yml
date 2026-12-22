@@ -1,0 +1,45 @@
+name: Android offline package
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VD_LOCAL_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Prepare Android and Rust
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+          cargo fetch --locked
+      - name: Build offline engine and verify pinned inputs
+        run: |
+          bash scripts/build-mobile.sh aarch64-linux-android
+          python3 apps/android/prepare.py
+      - name: Test and sign for local verification
+        working-directory: apps/android
+        run: gradle testReleaseUnitTest lintRelease assembleRelease
+      - name: Reject network permissions in the signed APK
+        working-directory: apps/android
+        run: |
+          python3 -m unittest test_verify
+          python3 verify.py build/outputs/apk/release/VeilDraft-release.apk

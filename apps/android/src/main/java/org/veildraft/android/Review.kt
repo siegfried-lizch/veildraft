@@ -1,0 +1,478 @@
+package org.veildraft.android
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.launch
+
+fun plannedCount(total: Int, anchors: Int, excluded: Int, enabled: Boolean): Int =
+    if (enabled) maxOf(anchors, total - excluded) else anchors
+
+val groups = listOf("复查新发现", "公司与机构", "人员", "编号与联系方式", "地址与其他", "公共机构", "地区名", "低置信")
+val kinds =
+    mapOf(
+        "Company" to "公司",
+        "Organization" to "机构",
+        "Person" to "人员",
+        "Identifier" to "编号",
+        "Address" to "地址",
+        "Region" to "地区",
+        "Sensitive" to "敏感词",
+    )
+val modes = mapOf("Pass" to "保留", "Mask" to "遮罩", "Scale" to "随机等比缩放")
+val numbers = mapOf("amount" to "金额", "ratio" to "比率", "quantity" to "其他定量数据")
+
+data class Term(
+    val word: String,
+    val tag: String,
+    val entity: String,
+    val kind: String,
+    val group: Int,
+    val hits: Int,
+    val mandatory: Boolean,
+    val on: Boolean,
+    val pending: Boolean,
+    val reason: String,
+    val full: String,
+)
+
+fun Desk.rows(): List<Term> {
+    val hints = mask.list("lowConfidenceCandidates").associateBy { it.s("original") }
+    val normal = mask.list("candidates").associateBy { it.s("original") }
+    val result = mutableMapOf<String, Term>()
+    for (e in plan.list("entities")) for (t in e.list("terms")) {
+        val word = t.s("original")
+        val count = t.optInt("occurrenceCount", t.list("samples").size)
+        if (count == 0) continue
+        val kind = e.s("kind")
+        val group =
+            when {
+                t.list("samples").any { it.s("source") == "review" } -> 0
+                kind == "Region" || normal[word]?.b("isRegion") == true -> 6
+                normal[word]?.b("isPublicInstitution") == true -> 5
+                word in hints -> 7
+                kind == "Company" || kind == "Organization" -> 1
+                kind == "Person" -> 2
+                kind == "Identifier" -> 3
+                else -> 4
+            }
+        result[word] =
+            Term(
+                word,
+                t.s("previewTag"),
+                e.s("entityId"),
+                kind,
+                group,
+                count,
+                t.b("mandatory"),
+                t.b("mandatory") || t.b("selected"),
+                !t.b("confirmed") &&
+                    t.s("form") == "Short" &&
+                    word.codePointCount(0, word.length) <= 2 &&
+                    word !in kept,
+                hints[word]?.s("reason").orEmpty(),
+                e.s("full"),
+            )
+    }
+    for ((word, h) in hints) result.putIfAbsent(
+        word,
+        Term(
+            word,
+            h.s("previewTag"),
+            "",
+            h.s("suggestedKind"),
+            7,
+            h.n("occurrenceCount"),
+            false,
+            false,
+            false,
+            h.s("reason"),
+            word,
+        ),
+    )
+    return result.values.toList()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Review(d: Desk) {
+    val terms = remember(d.plan, d.kept) { d.rows() }
+    val pending = terms.filter { it.pending }
+    var query by remember { mutableStateOf("") }
+    var closed by remember { mutableStateOf(setOf(6, 7)) }
+    var linking by remember { mutableStateOf(emptyList<Term>()) }
+    val list = rememberLazyListState()
+    var marked by remember { mutableStateOf("") }
+    val motion =
+        android.provider.Settings.Global.getFloat(
+            LocalContext.current.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) > 0f
+    val scope = rememberCoroutineScope()
+    fun toggle(rows: List<Term>, on: Boolean, checked: Boolean = false) {
+        val regions = rows.filter { it.group == 6 }
+        if (on && regions.isNotEmpty() && !checked) {
+            val conflicts =
+                terms.filter {
+                    it.group == 5 &&
+                        !it.on &&
+                        regions.any { region -> it.word.contains(region.word) }
+                }
+            if (conflicts.isNotEmpty()) {
+                linking = rows + conflicts
+                return
+            }
+        }
+        if (on && regions.isNotEmpty()) closed = closed - 6
+        val edits =
+            rows
+                .filter { !it.mandatory && (it.on != on || it.pending) }
+                .map { obj("action" to "toggle", "original" to it.word, "selected" to on) }
+        if (edits.isNotEmpty()) d.edit(*edits.toTypedArray())
+    }
+    if (linking.isNotEmpty())
+        AlertDialog(
+            onDismissRequest = { linking = emptyList() },
+            shape = shape,
+            title = {
+                ProtectDialog(d.secure)
+                Title("同时替换含地名的公共机构？")
+            },
+            text = { Body(linking.joinToString("、") { it.word } + "。不一起替换会被残留检查拦下。") },
+            confirmButton = {
+                Act("一起替换") {
+                    toggle(linking, true, true)
+                    linking = emptyList()
+                }
+            },
+            dismissButton = { Act("取消") { linking = emptyList() } },
+        )
+    val n = d.mask.o("numericSummary")
+    val count =
+        remember(n, d.options) {
+            val f = d.file ?: Obj()
+            val tables = f.list("excelSheets") + f.list("wordTables") + f.o("csvInfo")
+            val dropped =
+                tables
+                    .flatMap { it.list("candidateAmountColumns") }
+                    .filterNot { it.b("defaultSelected") }
+            numbers.keys.sumOf { key ->
+                val total = n.n(key + "Count")
+                val anchors = if (key == "amount") minOf(total, n.n("publicAnchorCount")) else 0
+                val excluded =
+                    dropped
+                        .filter { it.s("numericKind").ifEmpty { "Amount" }.lowercase() == key }
+                        .sumOf { it.n("sampleCount") - it.n("publicAnchorCount") }
+                plannedCount(total, anchors, excluded, d.options[key] != "Pass")
+            }
+        }
+    val selected = terms.filter { it.on }.sumOf { it.hits }
+    val filtered =
+        terms
+            .filter { it.word.contains(query, true) || it.tag.contains(query, true) }
+            .groupBy { it.group }
+            .toSortedMap()
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Title("将替换 $selected 处敏感词" + if (count > 0) " · $count 处数据" else "", size = 17)
+        Field(query, "搜索原文或代号") { query = it }
+        if (d.notice.isNotEmpty())
+            Strip {
+                Note(d.notice, Ochre)
+                if (d.scan.b("modelSkippedDueToLength")) Act("改用模型重扫") { d.rescan(true, true) }
+                Act("知道了") { d.notice = "" }
+            }
+        if (pending.isNotEmpty())
+            Strip {
+                Note("${pending.size} 个短简称待确认", Ochre)
+                Act("定位") {
+                    query = ""
+                    closed = emptySet()
+                    val first = pending.minBy { it.group }
+                    val index =
+                        terms.count { it.group < first.group } +
+                            terms.map { it.group }.distinct().count { it < first.group } +
+                            terms.filter { it.group == first.group }.indexOf(first)
+                    scope.launch {
+                        withFrameNanos {}
+                        if (motion) list.animateScrollToItem(index) else list.scrollToItem(index)
+                        if (motion) {
+                            marked = first.word
+                            kotlinx.coroutines.delay(1600)
+                            marked = ""
+                        }
+                    }
+                }
+                Act("全替换") { toggle(pending, true) }
+                Act("全保留") { toggle(pending, false) }
+            }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(Sheet), state = list) {
+            if (filtered.isEmpty())
+                item {
+                    if (query.isEmpty()) Note("未发现需要替换的敏感词")
+                    else
+                        Column {
+                            Note("没有找到匹配的词条")
+                            Act("清空搜索") { query = "" }
+                        }
+                }
+            for ((g, rows) in filtered) {
+                val open = g !in closed || query.isNotEmpty()
+                stickyHeader {
+                    Column(Modifier.background(Paper)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Title(groups[g] + "（${rows.size}）")
+                                if (g >= 5) Note(if (g == 7) "默认不替换" else "默认保留")
+                            }
+                            val all = rows.all { it.on && !it.pending }
+                            Act(if (all) "取消全选" else "全选") { toggle(rows, !all) }
+                            Act(if (open) "收起" else "展开") {
+                                closed = if (open) closed + g else closed - g
+                            }
+                        }
+                        Line()
+                    }
+                }
+                if (open)
+                    items(rows) { r ->
+                        Column(
+                            Modifier.background(if (r.pending) Pending else Sheet)
+                                .border(1.dp, if (marked == r.word) Seal else Color.Transparent)
+                        ) {
+                            Row(
+                                Modifier.heightIn(min = 54.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(r.on, { toggle(listOf(r), it) }, enabled = !r.mandatory)
+                                Column(
+                                    Modifier.weight(1f).clickable { d.context(r) }.padding(6.dp)
+                                ) {
+                                    Text(
+                                        r.word + " ×" + r.hits,
+                                        color = if (r.on) Ink else Mute,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textDecoration =
+                                            if (r.on) null else TextDecoration.LineThrough,
+                                    )
+                                    Text(
+                                        if (r.on) r.tag else "保留原文",
+                                        color = if (r.on) Seal else Mute,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 13.sp,
+                                    )
+                                    if (r.reason.isNotBlank()) Note(r.reason)
+                                }
+                                if (r.mandatory) Note("必替", Danger)
+                            }
+                            if (r.pending)
+                                Strip {
+                                    Note("待确认", Ochre)
+                                    Act("确认替换") { toggle(listOf(r), true) }
+                                    Act("不替换") { toggle(listOf(r), false) }
+                                }
+                            HorizontalDivider(color = Rule)
+                        }
+                    }
+            }
+        }
+        Line()
+        if (d.isFile && (d.risks.isNotEmpty() || d.blocked))
+            Act("文档风险", Modifier.fillMaxWidth()) { d.sheet = "文档风险" }
+        if (numbers.keys.any { n.n(it + "Count") > 0 })
+            Strip {
+                numbers.forEach { (k, t) ->
+                    Act(
+                        t + " " + n.n(k + "Count") + " · " + modes[d.options[k]],
+                        accented = d.options[k] != "Pass",
+                    ) {
+                        d.sheet = "数值处理"
+                    }
+                }
+            }
+        if (d.blocked) Note("请先处理文档风险", Danger)
+        else if (pending.isNotEmpty()) Note("请先确认短简称", Ochre)
+        Act(
+            if (d.isFile) "一键导出" else "一键脱敏",
+            Modifier.fillMaxWidth(),
+            true,
+            enabled = !d.blocked && pending.isEmpty(),
+        ) {
+            d.export()
+        }
+    }
+}
+
+@Composable
+fun Highlight(sample: Obj, after: Boolean) {
+    val s = sample.s(if (after) "afterSnippet" else "beforeSnippet")
+    val a = sample.n(if (after) "afterHighlightStart" else "highlightStart")
+    val b = sample.n(if (after) "afterHighlightEnd" else "highlightEnd")
+    Text(
+        buildAnnotatedString {
+            append(s)
+            if (a in 0 until b && b <= s.length)
+                addStyle(
+                    if (after) SpanStyle(color = Seal, textDecoration = TextDecoration.Underline)
+                    else SpanStyle(background = Pending),
+                    a,
+                    b,
+                )
+        },
+        fontSize = 15.sp,
+        color = Ink,
+    )
+}
+
+@Composable
+fun ReviewPanel(d: Desk) {
+    val row = d.focus
+    when (d.sheet) {
+        "上下文" ->
+            if (row != null) {
+                Title(row.word + "  " + row.tag)
+                Note("共 ${d.occurrences} 处，已显示 ${d.samples.size} 处")
+                d.samples.forEachIndexed { i, s ->
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(Sheet)
+                            .border(1.dp, if (i == 0) Seal else Rule)
+                            .padding(12.dp)
+                    ) {
+                        Note(s.s("location"))
+                        Highlight(s, false)
+                        Highlight(s, true)
+                    }
+                }
+                if (d.samples.size < d.occurrences) Act("加载更多") { d.context(row, true) }
+                Strip {
+                    if (row.entity.isNotEmpty()) {
+                        Act("改词") { d.sheet = "改词" }
+                        Act("归并") { d.sheet = "归并" }
+                    }
+                    Act("总是放行") { d.rule(row.word, "Allow") }
+                    Act("总是替换") { d.rule(row.word, "Block") }
+                }
+            }
+        "归并" -> {
+            var form by remember { mutableStateOf("Short") }
+            Strip {
+                mapOf("Short" to "简称", "English" to "英文名", "Former" to "曾用名").forEach { (f, t) ->
+                    Act(t, on = form == f) { form = f }
+                }
+            }
+            Note("选择要归入的词条")
+            d.plan
+                .list("entities")
+                .filter { it.s("entityId") != row?.entity }
+                .forEach {
+                    Act(it.s("full")) {
+                        d.edit(
+                            obj(
+                                "action" to "merge_entities",
+                                "sourceEntityId" to row?.entity,
+                                "targetEntityId" to it.s("entityId"),
+                                "targetForm" to form,
+                            )
+                        )
+                    }
+                }
+        }
+        "补词",
+        "改词" -> {
+            var term by remember { mutableStateOf(row?.full.orEmpty()) }
+            var kind by remember { mutableStateOf(row?.kind ?: "Company") }
+            Field(term, "请输入原文") { term = it }
+            Note("多截或少截字时，请直接修改上面的词")
+            Strip { kinds.forEach { (k, t) -> Act(t, on = k == kind) { kind = k } } }
+            Act("确认", enabled = term.isNotBlank()) {
+                d.edit(
+                    obj(
+                        "action" to if (row == null) "add_term" else "rename_full",
+                        "entityId" to row?.entity,
+                        "original" to term,
+                        "kind" to kind,
+                    )
+                )
+            }
+        }
+        "文档风险" -> {
+            d.file?.optJSONObject("blockingError")?.let { Body(it.s("title"), Danger) }
+            val names =
+                mapOf(
+                    "ImagesPresent" to "图片默认移除，保留前请检查敏感内容",
+                    "WordRevisionsAndComments" to "修订与批注联动脱敏",
+                    "PptEmbeddedWorkbooks" to "内嵌工作簿联动脱敏",
+                    "WordEmbeddedWorkbooks" to "内嵌工作簿联动脱敏",
+                    "EmbeddedOle" to "请用电脑版剥离附件后重新导入",
+                    "ExcelFormulaCacheS1" to "公式重开时自动重算",
+                    "ExistingTokenCollision" to "原文已有代号，请仔细核对",
+                    "PublicAnchorForcedMask" to "公开基准强制遮罩",
+                )
+            for (r in d.risks) {
+                Body(names[r] ?: "文档内的隐藏内容或缓存将自动处理")
+                if (r == "ImagesPresent")
+                    Strip {
+                        for ((v, t) in
+                            mapOf(
+                                "RemoveAllImages" to "移除图片",
+                                "KeepImagesConfirmed" to "保留图片",
+                            )) Act(t, on = d.policy["imagePolicy"] == v) {
+                            d.policy = d.policy + ("imagePolicy" to v)
+                            d.changed = true
+                        }
+                    }
+            }
+            Act("排除此文件") { d.home() }
+        }
+        "数值处理" -> {
+            val n = d.mask.o("numericSummary")
+            for ((k, t) in numbers) {
+                val table = n.n("table" + k.replaceFirstChar { it.uppercase() } + "Count")
+                Title(t + " · 正文 " + (n.n(k + "Count") - table) + " 处 · 表格 $table 处")
+                if (k == "amount") Note("公开基准强制遮罩 " + n.n("publicAnchorCount") + " 处")
+                Strip {
+                    for ((m, label) in modes) if (m != "Scale" || k == "amount")
+                        Act(label, on = d.options[k] == m) {
+                            if (m == "Scale" && !d.settings.b("scaleWarningAcknowledged"))
+                                d.sheet = "缩放风险"
+                            else {
+                                d.options = d.options + (k to m)
+                                d.changed = true
+                            }
+                        }
+                }
+            }
+            Note("表格数值列已按默认推荐处理，逐列微调请使用电脑版")
+        }
+        "缩放风险" -> {
+            Title("确认使用随机等比缩放？")
+            Body("软件会为本批金额乘以随机倍数，保留相对比例但存在通过已知公开数值反推的风险。涉及注册资本、面值等公开基准将自动强制遮罩。")
+            Act("确认使用") {
+                d.pref("scaleWarningAcknowledged", true) {
+                    d.options = d.options + ("amount" to "Scale")
+                    d.changed = true
+                    d.sheet = "数值处理"
+                }
+            }
+            Act("改用遮罩") {
+                d.options = d.options + ("amount" to "Mask")
+                d.sheet = "数值处理"
+            }
+        }
+        "放弃核对" -> {
+            Title("放弃本次核对？")
+            Act("放弃", danger = true) { d.home() }
+        }
+    }
+}
