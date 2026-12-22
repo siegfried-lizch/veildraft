@@ -511,6 +511,21 @@ fn pack_preview_is_readonly_and_expires_on_delete() {
 }
 
 #[test]
+fn transient_memory_pressure_is_rechecked_on_the_next_scan() {
+    let t = Test::new();
+    let s = t.bus.session.get().unwrap();
+    *lock(&s.app.ner_status) = settings::Ner::Deferred(settings::RecognitionMode::LocalLite);
+    let status = t.ok("app_get_ner_status", json!({}));
+    assert_eq!(status["activeMode"], "ruleOnly");
+    assert_eq!(status["requestedMode"], "localLite");
+    assert!(status["degradedReason"].as_str().unwrap().contains("内存"));
+    // This fixture only has rules. A new scan must re-evaluate its preferences.
+    let scan = t.inspect(text("星河能源有限公司"), "Mask");
+    assert_eq!(scan["lowMemoryDegraded"], false);
+    assert!(matches!(*lock(&s.app.ner_status), settings::Ner::Disabled));
+}
+
+#[test]
 fn temp_scope_and_pressure() {
     let t = Test::new();
     let keep = t.cache.join("inbox/keep.txt");

@@ -210,6 +210,7 @@ pub enum Ner {
     #[default]
     Disabled,
     Failed(RecognitionMode),
+    Deferred(RecognitionMode),
 }
 
 // iOS may retain freed pages for seconds. Serialize model loading with
@@ -272,7 +273,14 @@ fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
             #[cfg(target_os = "ios")]
             let _guard = lock(&LARGE_ALLOCATION);
             #[cfg(target_os = "ios")]
-            if !wait_for_headroom(355_000_000, physical_memory::resident_bytes, current) {
+            if !wait_for_headroom(355_000_000, physical_memory::resident_bytes, || {
+                current() && ticket.elapsed() < Duration::from_secs(2)
+            }) {
+                // Pressure is transient. Do not cache it as a broken model.
+                let mut status = lock(&slot);
+                if matches!(&*status,Ner::Loading(_,t) if Arc::ptr_eq(t,&ticket)) {
+                    *status = Ner::Deferred(mode);
+                }
                 return Err(veildraft_core::Error::Invalid);
             }
             veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &current)
@@ -311,7 +319,7 @@ pub fn status(state: &AppState) -> Value {
 }
 fn describe(engine: &Ner, inventory: &Inventory) -> Value {
     let requested = match engine {
-        Ner::Ready(m, _) | Ner::Loading(m, _) | Ner::Failed(m) => *m,
+        Ner::Ready(m, _) | Ner::Loading(m, _) | Ner::Failed(m) | Ner::Deferred(m) => *m,
         Ner::Disabled => RuleOnly,
     };
     let target = inventory.resolve(requested);
@@ -328,7 +336,9 @@ fn describe(engine: &Ner, inventory: &Inventory) -> Value {
     let mut dto = json!({"state":state,"activeMode":active,"requestedMode":requested,
         "availableModes":inventory.modes,"recommendedMode":inventory.recommended(),
         "systemMemoryGb":inventory.memory,"supportedBadges":SUPPORTED_BADGES,"engineLabel":label});
-    if matches!(engine, Ner::Failed(_)) {
+    if matches!(engine, Ner::Deferred(_)) {
+        dto["degradedReason"] = json!("本机内存紧张，本次使用纯规则，下次扫描会重新检查。");
+    } else if matches!(engine, Ner::Failed(_)) {
         dto["degradedReason"] =
             json!("所选本地模型缺失、校验失败、加载超时或运行异常，已自动回退到纯规则。");
     } else if target != requested {

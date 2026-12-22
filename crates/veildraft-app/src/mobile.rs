@@ -455,7 +455,9 @@ impl Session {
                     out["nerEngine"]["state"] = json!("RuleOnlyDegraded");
                     out["nerEngine"]["engineLabel"] = json!("纯规则");
                 }
-                out["lowMemoryDegraded"] = json!(lock(&self.mobile().runtime).low);
+                let low = lock(&self.mobile().runtime).low;
+                out["lowMemoryDegraded"] =
+                    json!(low || matches!(*lock(&s.ner_status), settings::Ner::Deferred(_)));
                 if let Some(m) = out.get_mut("restore") {
                     adapt_matches(m);
                     self.add_packs(m, source)?;

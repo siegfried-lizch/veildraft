@@ -743,7 +743,7 @@ fn review_batch(
             return Ok(vec![]);
         }
         drop(runtime);
-        if matches!(*lock(&state.ner_status), Ner::Disabled) {
+        if matches!(*lock(&state.ner_status), Ner::Disabled | Ner::Deferred(_)) {
             crate::settings::configure(
                 state,
                 state.checked_prefs()?.quick_settings.recognition_mode,
