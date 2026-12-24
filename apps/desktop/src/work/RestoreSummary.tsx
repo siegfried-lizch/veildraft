@@ -149,7 +149,7 @@ function Row({ r, first, active, on, editable, onKey, onOpen, onSet }: { r: Rest
     >
       {s ? (
         pick && editable ? (
-          <input type="checkbox" tabIndex={-1} className="h-4 w-4 shrink-0 accent-seal-700" checked={on} aria-label={`确认按建议还原 ${s.matchedText}`} onChange={(e) => onSet(e.target.checked)} />
+          <input type="checkbox" tabIndex={-1} className="h-4 w-4 shrink-0 accent-ink-800" checked={on} aria-label={`确认按建议还原 ${s.matchedText}`} onChange={(e) => onSet(e.target.checked)} />
         ) : (
           <span className="w-4 shrink-0 text-center text-ink-400" aria-hidden="true">—</span>
         )
@@ -252,7 +252,7 @@ function SuspectDetail({ row, on, editable, onSet }: { row: RestoreRow; on: bool
         <div className="shrink-0 border-t border-ink-200 px-3 py-2.5">
           {editable ? (
             <label className="flex items-center gap-2 text-[13px] font-medium text-ink-900">
-              <input type="checkbox" className="h-4 w-4 accent-seal-700" checked={on} onChange={(e) => onSet(e.target.checked)} />
+              <input type="checkbox" className="h-4 w-4 accent-ink-800" checked={on} onChange={(e) => onSet(e.target.checked)} />
               确认按建议还原这一处
             </label>
           ) : (

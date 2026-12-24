@@ -40,13 +40,13 @@ export function RecognitionCards({ settings, ner, onPick }: { settings: QuickSet
               key={m}
               data-mode={m}
               className={`flex min-h-[40px] items-center gap-2.5 rounded-sm border px-2.5 py-[3px] ${
-                !ok ? "cursor-not-allowed border-dashed border-ink-200 bg-ink-50 text-ink-400" : on ? "cursor-pointer border-seal-600 bg-seal-50/60" : "cursor-pointer border-ink-200 hover:border-ink-500"
+                !ok ? "cursor-not-allowed border-dashed border-ink-200 bg-ink-50 text-ink-400" : on ? "cursor-pointer border-ink-900 bg-seal-50/60" : "cursor-pointer border-ink-200 hover:border-ink-500"
               }`}
             >
               <input type="radio" name="recognition" className="h-3.5 w-3.5 shrink-0 accent-ink-800 disabled:cursor-not-allowed" checked={on} disabled={!ok} onChange={() => onPick(m)} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
-                  <span className={`whitespace-nowrap text-[14px] font-medium leading-[18px] ${!ok ? "text-ink-400" : on ? "text-seal-900" : "text-ink-800"}`}>{card.label}</span>
+                  <span className={`whitespace-nowrap text-[14px] font-medium leading-[18px] ${!ok ? "text-ink-400" : on ? "text-ink-900" : "text-ink-800"}`}>{card.label}</span>
                   {ok && ner.recommendedMode === m && <CardTag tone="seal">本机推荐</CardTag>}
                   {!ok && <CardTag tone="mute">未安装</CardTag>}
                   {state === "loading" && <CardTag tone="mute">加载中…</CardTag>}

@@ -402,7 +402,7 @@ function ProjectPickBatch({ ids, onClose, onPick }: { ids: string[]; onClose: ()
       <p className="mb-3 text-[13px] text-ink-600">金额经过随机等比缩放，请按外发时间与备注选对批次</p>
       <fieldset className="space-y-1.5">
         {batches.map((b) => (
-          <label key={b.id} className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === b.id ? "border-seal-600 bg-seal-50/60" : "border-ink-200"}`}>
+          <label key={b.id} className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === b.id ? "border-ink-900 bg-seal-50/60" : "border-ink-200"}`}>
             <input type="radio" name="project-batch" className="h-4 w-4 accent-ink-800" checked={chosen === b.id} onChange={() => setChosen(b.id)} />
             <span className="tabular-nums text-ink-700">{formatTime(b.exportedAt)}</span>
             <span className="text-ink-600">{b.fileCount} 份</span>

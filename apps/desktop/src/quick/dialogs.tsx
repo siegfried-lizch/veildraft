@@ -69,7 +69,7 @@ export function PickBatchDialog({ candidates, onClose, onPick }: { candidates: Q
         {candidates.map((c) => (
           <label
             key={c.batch.batchId}
-            className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === c.batch.batchId ? "border-seal-600 bg-seal-50/60" : "border-ink-200 hover:border-ink-300"}`}
+            className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === c.batch.batchId ? "border-ink-900 bg-seal-50/60" : "border-ink-200 hover:border-ink-300"}`}
           >
             <input type="radio" name="pick-batch" className="h-4 w-4 accent-ink-800" checked={chosen === c.batch.batchId} onChange={() => setChosen(c.batch.batchId)} />
             <span className="font-mono text-[13px] font-semibold text-ink-900">#{c.batch.shortCode}</span>
@@ -77,7 +77,7 @@ export function PickBatchDialog({ candidates, onClose, onPick }: { candidates: Q
             <span className="min-w-0 flex-1 truncate text-ink-800" title={c.batch.displayTitle}>
               {c.batch.displayTitle}
             </span>
-            <span className={`shrink-0 rounded px-1.5 py-px text-[12px] ${c.scoreBand === "High" ? "bg-emerald-50 text-emerald-800" : c.scoreBand === "Medium" ? "bg-amber-100 text-amber-900" : "bg-ink-100 text-ink-600"}`}>
+            <span className={`shrink-0 rounded-sm px-1.5 py-px text-[12px] ${c.scoreBand === "High" ? "bg-emerald-50 text-emerald-800" : c.scoreBand === "Medium" ? "bg-amber-100 text-amber-900" : "bg-ink-100 text-ink-600"}`}>
               {BAND[c.scoreBand]} {c.similarityPercent}%
             </span>
             <span className="shrink-0 text-[12px] text-ink-500">{c.basisLabel}</span>
