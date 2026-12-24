@@ -241,7 +241,7 @@ export function BatchSummary({
           aria-label={`${on ? "取消替换" : "替换"} ${r.original}`}
           onChange={(e) => onToggle(r, e.target.checked)}
         />
-        <span title={r.reason ? `${r.original}\n${r.reason}` : r.original} className={`min-w-0 max-w-[34%] truncate font-semibold ${on ? "text-ink-900" : "text-ink-500 line-through decoration-ink-400"}`}>
+        <span title={r.reason ? `${r.original}\n${r.reason}` : r.original} className={`min-w-0 max-w-[34%] truncate font-semibold ${on ? "text-ink-900" : "text-ink-600"}`}>
           {r.original}
         </span>
         <span className="shrink-0 text-ink-300" aria-hidden="true">
