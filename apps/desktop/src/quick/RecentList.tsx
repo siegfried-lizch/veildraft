@@ -87,16 +87,19 @@ export function RecentList({ items, loading, error, onRestore, onChanged }: { it
               <span className={`min-w-0 flex-1 truncate ${b.decryptableOnThisHost ? "text-ink-900" : "text-ink-500"}`} title={b.decryptableOnThisHost ? batchTitle(b) : FOREIGN_WHY}>
                 {b.decryptableOnThisHost ? batchTitle(b) : "由其他电脑生成，本机无法解密"}
               </span>
-              {b.memoryOnly && <span className="shrink-0 rounded bg-amber-100 px-1.5 text-[12px] text-amber-900">仅内存</span>}
-              <span className="hidden shrink-0 text-ink-500 min-[1000px]:inline">{whenLabel(b.createdAt, now)}</span>
+              {b.memoryOnly && <span className="shrink-0 rounded-sm bg-amber-100 px-1.5 text-[12px] text-amber-900">仅内存</span>}
+              <span className="hidden shrink-0 tabular-nums text-ink-500 min-[1000px]:inline">{whenLabel(b.createdAt, now)}</span>
               <span className="w-16 shrink-0 text-right text-ink-500">{expiryLabel(b, now)}</span>
-              <span className="flex shrink-0 items-center gap-0.5">
+              {/* 操作区定宽、缺项留空位：每行的时间、到期与同名操作上下对齐。 */}
+              <span className={`flex shrink-0 items-center gap-0.5 ${wide ? "min-w-[347px]" : "min-w-[190px]"}`}>
                 {b.decryptableOnThisHost ? (
                   <>
-                    <RowButton label="还原" onClick={() => onRestore(b)} />
-                    {b.inputKind === "Files" && b.exportedPaths.length > 0 && (
-                      <RowButton label="打开文件夹" onClick={() => api.openInFileManager("Path", b.exportedPaths[0]).catch((e) => toast("block", (e as CommandError).message))} />
-                    )}
+                    <RowButton label="还原" main onClick={() => onRestore(b)} />
+                    <span className="flex w-[84px] justify-center">
+                      {b.inputKind === "Files" && b.exportedPaths.length > 0 && (
+                        <RowButton label="打开文件夹" onClick={() => api.openInFileManager("Path", b.exportedPaths[0]).catch((e) => toast("block", (e as CommandError).message))} />
+                      )}
+                    </span>
                     {wide ? (
                       <>
                         <RowButton label="并入项目" onClick={() => setMerging(b)} />
@@ -124,7 +127,7 @@ export function RecentList({ items, loading, error, onRestore, onChanged }: { it
                   onClick={() => setDeleting(b)}
                   title="立即销毁这条临时记录"
                   aria-label={`立即销毁临时记录 #${b.shortCode}`}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-rose-50 hover:text-rose-700"
+                  className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Icon name="trash" className="h-4 w-4" />
                 </button>
@@ -208,9 +211,10 @@ export function RecentList({ items, loading, error, onRestore, onChanged }: { it
   );
 }
 
-function RowButton({ label, onClick }: { label: string; onClick: () => void }) {
+/** 行内操作只有「还原」用朱红，其余墨色，免得整列都像主操作。 */
+function RowButton({ label, onClick, main }: { label: string; onClick: () => void; main?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="h-7 whitespace-nowrap rounded-sm px-2 text-[13px] font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:bg-seal-50 hover:decoration-seal-700">
+    <button type="button" onClick={onClick} className={`h-7 whitespace-nowrap rounded-sm px-2 text-[13px] underline underline-offset-4 ${main ? "font-medium text-seal-800 decoration-seal-200 hover:bg-seal-50 hover:decoration-seal-700" : "text-ink-700 decoration-ink-300 hover:bg-ink-100 hover:text-ink-900 hover:decoration-ink-700"}`}>
       {label}
     </button>
   );

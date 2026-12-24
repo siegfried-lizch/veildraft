@@ -274,7 +274,7 @@ export function BatchSummary({
         <RowButton onClick={() => onOpen(r)} label={`看原文 ${r.original}`} title="查看原文，可拖选修正">
           看原文
         </RowButton>
-        {menu && <MenuButton label={`${r.original} 的更多操作`} items={menu(r)} className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100" />}
+        {menu && <MenuButton label={`${r.original} 的更多操作`} items={menu(r)} />}
       </div>
     );
   };

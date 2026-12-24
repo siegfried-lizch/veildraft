@@ -36,7 +36,7 @@ const PATHS = {
   eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zm10-3a3 3 0 110 6 3 3 0 010-6z",
   eyeOff: "M3 3l18 18M10.6 6.1A10 10 0 0112 6c6.5 0 10 6 10 6a17 17 0 01-3.2 3.9M6.3 7.6C3.6 9.4 2 12 2 12s3.5 6 10 6c1.7 0 3.2-.4 4.5-1",
   wifiOff: "M3 3l18 18M8.5 16.5a5 5 0 017 0M5 12.5a10 10 0 014.2-2.4M12 20h.01M14.8 10.3A10 10 0 0119 12.5M1.5 8.5a15 15 0 015.3-3M10.5 5.1A15 15 0 0122.5 8.5",
-  key: "M15 7a4 4 0 11-3.9 4.9L4 19v-3h3v-3h3l1.1-1.1A4 4 0 0115 7z",
+  key: "M15.5 3.5a5 5 0 110 10 5 5 0 010-10zM12 12l-8.5 8.5M6 18l2.5 2.5M9 15l2 2",
   merge: "M7 4v6a4 4 0 004 4h6m0 0l-3-3m3 3l-3 3M7 20v-6",
   trash: "M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3",
   grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
@@ -59,10 +59,12 @@ const PATHS = {
 } as const;
 
 export type IconName = keyof typeof PATHS;
+/** 只由圆点组成的图标：线宽加粗，否则 16px 下几乎看不见。 */
+const DOTS: ReadonlySet<IconName> = new Set<IconName>(["more", "grip"]);
 
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={DOTS.has(name) ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d={PATHS[name]} />
     </svg>
   );
