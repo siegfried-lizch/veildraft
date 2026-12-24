@@ -23,7 +23,7 @@ import { doneStats, doneTitle, restoreRisk, validChecked } from "../lib/restore.
 import { FULLTEXT_EVENT } from "../lib/shell.ts";
 import { hasLabel, summaryRows, summaryTotal, type SummaryRow } from "../lib/quick.ts";
 import { errorAction } from "../lib/errors.ts";
-import { FormatNote, OutputName, SavedFiles, copyResult, dirName, phaseLabel, type CopyResult } from "../quick/QuickMode.tsx";
+import { FormatNote, OutputName, SavedFiles, savedRows, copyResult, dirName, phaseLabel, type CopyResult } from "../quick/QuickMode.tsx";
 import { ManualTermDialog, PasteDialog } from "../quick/dialogs.tsx";
 import { Button, Checkbox, Dialog, ErrorNotice, Icon, InlineSelect, Progress, Stamp, useToast } from "../ui/kit.tsx";
 import { ActionBar } from "../work/ActionBar.tsx";
@@ -982,7 +982,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
   const toast = useToast();
   const [copied, setCopied] = useState(view.k === "textDone" ? view.copy.copied : view.k === "restoreDone" ? (view.text?.copied ?? true) : true);
   const [notice, setNotice] = useState(view.k === "textDone" ? view.copy.notice : true);
-  const [showReport, setShowReport] = useState(false);
+  // 还有待核对项时直接摊开明细；多份文件先给逐份结果。
+  const [showReport, setShowReport] = useState(view.k === "restoreDone" && (view.saved ?? view.text)!.report.totalSuspectCount > 0 && (view.saved?.savedFiles?.length ?? 0) <= 1);
   const [audit, setAudit] = useState(false);
   /** 只重写剪贴板，不再提交批次。 */
   const recopy = async (value: string, withNotice: boolean) => {
@@ -1061,8 +1062,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
     stamp = { label: report.totalSuspectCount ? "待核对" : "已还原", amber: report.totalSuspectCount > 0 || (!!t && !copied) };
     sub = (
       <>
-        {doneStats(report)}
-        {confirmed > 0 && !report.totalSuspectCount ? `；含人工确认还原 ${confirmed} 处` : ""}
+        {!showReport && doneStats(report)}
+        {!showReport && confirmed > 0 && !report.totalSuspectCount ? `；含人工确认还原 ${confirmed} 处` : ""}
         {s?.outputRootDir && (
           <span className="mt-0.5 block truncate" title={s.outputRootDir}>
             已按原文件夹层级输出到：<span className="font-mono text-[12px] text-ink-800" data-selectable="true">{s.outputRootDir}</span>
@@ -1074,8 +1075,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <RestoreSummary report={report} restoredText={t?.restoredText} header={null} done />
       </div>
-    ) : s?.savedFiles && s.savedFiles.length > 1 ? (
-      <SavedFiles files={s.savedFiles} />
+    ) : s ? (
+      <SavedFiles files={savedRows(s)} />
     ) : t ? (
       <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-2 text-[13px] leading-relaxed text-ink-700" data-selectable="true" aria-label="还原后的文字">
         {t.restoredText}
@@ -1095,7 +1096,11 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
             重试复制
           </Button>
         )}
-        {(report.totalSuspectCount > 0 || confirmed > 0) && !showReport && <Button onClick={() => setShowReport(true)}>查看明细</Button>}
+        {(report.totalSuspectCount > 0 || confirmed > 0) && (
+          <Button aria-expanded={showReport} onClick={() => setShowReport((v) => !v)}>
+            {showReport ? "收起明细" : "查看明细"}
+          </Button>
+        )}
       </>
     );
   }
@@ -1110,7 +1115,7 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
             <Stamp tone={stamp.amber ? "amber" : "seal"}>{stamp.label}</Stamp>
             {title}
           </p>
-          {sub && <p className="mt-1 text-[13px] text-ink-600">{sub}</p>}
+          {sub && <p className="mt-2.5 text-[13px] text-ink-600">{sub}</p>}
         </div>
         {lines}
       </section>

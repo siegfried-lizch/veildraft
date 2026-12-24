@@ -14,6 +14,7 @@ import type {
   QuickPreviewRestoreResponse,
   QuickSaveRestoredResponse,
   ScanDocumentRequest,
+  RestoreVerificationReportDto,
   SavedRestoredFileDto,
   ScanFolderResponse,
   TaskProgress,
@@ -980,14 +981,15 @@ function MaskDone({ result, copy, onNext }: { result: QuickExportMaskedResponse;
   const keyNeeded = result.memoryOnly && !result.batch.exportedKeyFile;
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-3">
-      <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-ink-200 bg-white" aria-live="polite" data-gate="main">
+      <section className="flex min-h-0 flex-1 flex-col border-y-[1.5px] border-ink-900 bg-white" aria-live="polite" data-gate="main">
         <div className="shrink-0 border-b border-ink-900 px-4 pb-3 pt-4">
           <p className="flex items-center gap-3 font-serif text-[19px] font-bold tracking-[0.04em] text-ink-900">
             <Stamp>已核对</Stamp>
             {text ? (copied ? "已脱敏并复制" : "已脱敏，复制失败，请勿粘贴原文") : `已导出 ${n} 份`}
             <span className="rounded-sm border border-ink-300 px-1.5 font-mono text-[12px] font-normal tracking-normal text-ink-600">#{result.batch.shortCode}</span>
           </p>
-          <p className="mt-1 text-[13px] text-ink-600" title={result.memoryOnly ? "内存模式：关闭软件后对照表立即销毁" : `对照表已加密暂存 ${RETENTION_LABEL[result.retention]}`}>
+          <p className={`mt-2.5 text-[13px] ${keyNeeded ? "flex w-fit items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-900" : "text-ink-600"}`} title={result.memoryOnly ? "内存模式：关闭软件后对照表立即销毁" : `对照表已加密暂存 ${RETENTION_LABEL[result.retention]}`}>
+            {keyNeeded && <Icon name="alert" className="h-4 w-4 shrink-0 text-amber-700" />}
             {keyNeeded ? "关闭即销毁，需还原请先导出钥匙" : `无遗留原文 · 改完${text ? "粘贴" : "拖"}回即可还原`}
           </p>
           {result.outputRootDir && (
@@ -1161,8 +1163,10 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
   const text = copy !== null;
   const [copied, setCopied] = useState(copy?.copied ?? false);
   const toast = useToast();
-  const [showReport, setShowReport] = useState(false);
   const suspect = saved.report.totalSuspectCount;
+  const many = (saved.savedFiles?.length ?? 0) > 1;
+  // 还有待核对项时直接摊开明细；多份文件先给逐份结果。
+  const [showReport, setShowReport] = useState(suspect > 0 && !many);
   const confirmed = saved.report.totalConfirmedSuspectCount ?? 0;
   const title = doneTitle(saved.report, { text, copied, fileName: saved.outputFileName });
   return (
@@ -1172,24 +1176,27 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
           <Stamp tone={suspect ? "amber" : "seal"}>{suspect ? "待核对" : "已还原"}</Stamp>
           {title}
         </p>
-        <p className="mt-1 text-[13px] text-ink-600">
-          对应外发记录 #{saved.matchedBatchShortCode} · {doneStats(saved.report)}
-          {!text && (saved.outputRootDir ?? saved.outputPath) && (
-            <span className="ml-1 text-ink-500" data-selectable="true">
-              · {saved.outputRootDir ? `已按原文件夹层级输出到 ${saved.outputRootDir}` : saved.outputPath}
-            </span>
-          )}
+        <p className="mt-2.5 text-[13px] text-ink-600">
+          对应外发记录 #{saved.matchedBatchShortCode}{!showReport && ` · ${doneStats(saved.report)}`}
         </p>
+        {!text && (saved.outputRootDir ?? saved.outputPath) && (
+          <p className="mt-1 truncate text-[13px] text-ink-600" title={saved.outputRootDir ?? saved.outputPath}>
+            {saved.outputRootDir ? "已按原文件夹层级输出到：" : "输出到："}
+            <span className="font-mono text-[12px] text-ink-800" data-selectable="true">{saved.outputRootDir ?? saved.outputPath}</span>
+          </p>
+        )}
         {confirmed > 0 && !suspect && <p className="mt-0.5 text-[13px] text-ink-600">含人工确认还原 {confirmed} 处。</p>}
       </section>
       {showReport ? (
         <div className="flex min-h-0 flex-1 overflow-hidden border border-ink-200">
           <RestoreSummary report={saved.report} restoredText={text ? saved.restoredText : undefined} header={null} done />
         </div>
-      ) : saved.savedFiles && saved.savedFiles.length > 1 ? (
-        <SavedFiles files={saved.savedFiles} />
+      ) : text ? (
+        <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap border border-ink-200 bg-white px-4 py-2 text-[13px] leading-relaxed text-ink-700" data-selectable="true" aria-label="还原后的文字">
+          {saved.restoredText}
+        </div>
       ) : (
-        <span className="flex-1" />
+        <SavedFiles files={savedRows(saved)} />
       )}
       <div className="flex shrink-0 flex-nowrap items-center gap-2" data-gate="actionbar">
         {text && !copied && (
@@ -1206,7 +1213,11 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
             {saved.outputRootDir ? "打开输出文件夹" : "打开文件夹"}
           </Button>
         )}
-        {(suspect > 0 || confirmed > 0) && !showReport && <Button onClick={() => setShowReport(true)}>查看明细</Button>}
+        {(suspect > 0 || confirmed > 0) && (
+          <Button aria-expanded={showReport} onClick={() => setShowReport((v) => !v)}>
+            {showReport ? "收起明细" : "查看明细"}
+          </Button>
+        )}
         <span className="flex-1" />
         <Button onClick={onNext}>继续处理</Button>
       </div>
@@ -1233,6 +1244,12 @@ export function FormatNote({ file }: { file: { format: string; encodingPreserved
 }
 
 export const dirName = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
+
+/** 单份还原也列一行结果，与多份同款。 */
+export function savedRows(s: { outputPath: string; outputFileName: string; report: RestoreVerificationReportDto; savedFiles?: SavedRestoredFileDto[] }): SavedRestoredFileDto[] {
+  if (s.savedFiles?.length) return s.savedFiles;
+  return [{ sourceFileName: s.outputFileName, outputPath: s.outputPath, outputFileName: s.outputFileName, exactCount: s.report.totalExactCount, confirmedSuspectCount: s.report.totalConfirmedSuspectCount ?? 0, remainingSuspectCount: s.report.totalSuspectCount }];
+}
 
 /** 批量还原逐份结果：相对路径 + 还原数与待核对数。 */
 export function SavedFiles({ files }: { files: SavedRestoredFileDto[] }) {
