@@ -728,7 +728,7 @@ function QuickMaskView({
   const fileList = filesOpen && !text && (
     <FileColumn files={data.files} policies={policies} total={data.files.length + pdfs.length} onRemove={(f) => onReinspect([...data.files.filter((x) => x !== f).map((x) => x.path), ...pdfs.map((p) => p.path)])}>
       {pdfs.map((p) => (
-        <li key={p.fileId} className="flex h-9 items-center gap-2 px-3 text-[13px] text-ink-400" title="极速模式暂不支持 PDF，已自动排除">
+        <li key={p.fileId} className="flex h-9 items-center gap-2 px-3 text-[13px] text-ink-500" title="极速模式暂不支持 PDF，已自动排除">
           <Icon name="alert" className="h-4 w-4 shrink-0 text-amber-500" />
           <span className="min-w-0 flex-1 truncate">{p.fileName}</span>
         </li>
@@ -776,10 +776,10 @@ function QuickMaskView({
                       <span className="min-w-0 flex-1 truncate" title={`${p.fileName}：极速模式不支持 PDF，已跳过`}>
                         {p.fileName}：已跳过，PDF 需项目模式
                       </span>
-                      <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => onToProject([p.path])}>
+                      <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 font-medium underline-offset-2 hover:underline" onClick={() => onToProject([p.path])}>
                         去项目模式
                       </button>
-                      <button type="button" className="shrink-0 underline-offset-2 hover:underline" onClick={() => setPdfs((x) => x.filter((y) => y !== p))}>
+                      <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 underline-offset-2 hover:underline" onClick={() => setPdfs((x) => x.filter((y) => y !== p))}>
                         移出
                       </button>
                     </div>

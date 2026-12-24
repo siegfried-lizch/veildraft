@@ -269,7 +269,7 @@ export function FullTextView({
             className="h-7 w-full rounded-sm border border-ink-300 bg-ink-50 pl-7 pr-7 text-[13px] placeholder:text-ink-500 hover:border-ink-600 focus:bg-white"
           />
           {input && (
-            <button type="button" aria-label="清空搜索" onClick={() => setInput("")} className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-sm text-ink-500 hover:bg-ink-100">
+            <button type="button" aria-label="清空搜索" onClick={() => setInput("")} className="absolute right-0.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-ink-500 hover:bg-ink-100">
               <Icon name="cross" className="h-3 w-3" />
             </button>
           )}
@@ -388,7 +388,7 @@ function Block({ b, current, head }: { b: ScanDocumentBlockDto; current?: string
   const segs = segments(b.text, b.highlights, b.searchMatches);
   return (
     <div className={head ? "mt-2 border-t border-dotted border-ink-300 pt-2 first:mt-0 first:border-t-0 first:pt-0" : ""}>
-      {head && <p className="mb-0.5 select-none text-[11px] tracking-[0.06em] text-ink-400">{b.location}</p>}
+      {head && <p className="mb-0.5 select-none text-[12px] tracking-[0.04em] text-ink-500">{b.location}</p>}
       <p data-text={b.blockIndex} className="whitespace-pre-wrap text-[14px] leading-[1.9] text-ink-900 [overflow-wrap:anywhere]">
         {segs.map((s) => {
             const id = s.match === undefined ? undefined : `${b.blockIndex}:${s.match}`;

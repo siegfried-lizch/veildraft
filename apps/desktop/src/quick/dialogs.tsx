@@ -118,9 +118,9 @@ export function ManualTermDialog({ editing, project, busy, onClose, onAdd, onDra
       <div className="space-y-3">
         <Field label="要隐藏的原文">{(p) => <input {...p} data-autofocus className={inputCls} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：某专有名词或项目代号" />}</Field>
         {editing && editing.count > 0 && onDrag && (
-          <p className="-mt-1.5 flex items-center gap-1 text-[12px] text-ink-500" data-drag-entry>
+          <p className="-mt-2 flex items-center gap-1 text-[12px] text-ink-500" data-drag-entry>
             只是多截或少截几个字？
-            <button type="button" disabled={busy} onClick={onDrag} className="rounded-sm px-1 font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={onDrag} className="flex h-6 items-center rounded-sm px-1 font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:opacity-50">
               去原文拖选
             </button>
           </p>

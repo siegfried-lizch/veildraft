@@ -63,7 +63,7 @@ export function RecentList({ items, loading, error, onRestore, onChanged }: { it
           {["拖入合同、表格或粘贴文字", "核对摘要、取消误报，一键导出", "对方或 AI 改完后拖回来，自动匹配还原"].map((s, i) => (
             <li key={s} className="flex min-w-0 items-center gap-2">
               {i > 0 && <Icon name="chevronRight" className="h-4 w-4 shrink-0 text-ink-300" />}
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-seal-50 text-[12px] font-semibold text-seal-800">{i + 1}</span>
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border border-ink-300 font-serif text-[13px] font-bold text-ink-800">{i + 1}</span>
               <span className="truncate">{s}</span>
             </li>
           ))}

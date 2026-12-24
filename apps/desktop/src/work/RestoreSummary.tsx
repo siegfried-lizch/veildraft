@@ -88,10 +88,10 @@ export function RestoreSummary({
           </p>
           {onChecked && pickable.length > 1 && (
             <span className="flex shrink-0 items-center gap-1 text-[12px]">
-              <button type="button" className="rounded-sm px-1.5 py-0.5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" onClick={() => onChecked(new Set(pickable.map((r) => r.suspect!.suspectId!)))}>
+              <button type="button" className="flex h-6 items-center rounded-sm px-1.5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" onClick={() => onChecked(new Set(pickable.map((r) => r.suspect!.suspectId!)))}>
                 全选可确认项
               </button>
-              <button type="button" className="rounded-sm px-1.5 py-0.5 text-ink-600 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-600" onClick={() => onChecked(new Set(pickable.filter((r) => !on(r.suspect)).map((r) => r.suspect!.suspectId!)))}>
+              <button type="button" className="flex h-6 items-center rounded-sm px-1.5 text-ink-600 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-600" onClick={() => onChecked(new Set(pickable.filter((r) => !on(r.suspect)).map((r) => r.suspect!.suspectId!)))}>
                 反选
               </button>
             </span>
@@ -156,7 +156,7 @@ function Row({ r, first, active, on, editable, onKey, onOpen, onSet }: { r: Rest
       ) : (
         <span className="w-4 shrink-0" aria-hidden="true" />
       )}
-      <button type="button" tabIndex={-1} onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+      <button type="button" tabIndex={-1} onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left">
         <GroupTag group={r.group} on={on} pick={pick} />
         <span className="w-24 shrink-0 truncate text-ink-500" title={where}>
           {r.location}

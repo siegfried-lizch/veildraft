@@ -152,7 +152,7 @@ export function BatchSummary({
         disabled={busy}
         onClick={() => selectAll(k, list, !all)}
         title={all ? `「${label}」改为全部保留原文${list.some((r) => r.checkable === false) ? "（必须替换的词不变）" : ""}` : `「${label}」全部勾选替换`}
-        className="rounded-sm px-1 text-[12px] font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:opacity-50"
+        className="flex h-6 items-center rounded-sm px-1 text-[12px] font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:opacity-50"
         data-select-all={k}
         aria-pressed={all}
       >
@@ -330,7 +330,7 @@ export function BatchSummary({
           <span className="min-w-0 flex-1 truncate" title={bannerConflicts.map((c) => c.row.original).join("、")}>
             已按设置默认替换地区名，但有 {bannerConflicts.length} 个默认保留的公共机构含对应地名，直接导出会被残留复查拦下。
           </span>
-          <button type="button" onClick={() => link(bannerConflicts)} className="shrink-0 rounded-sm px-1 text-[12px] font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700">
+          <button type="button" onClick={() => link(bannerConflicts)} className="flex h-6 shrink-0 items-center rounded-sm px-1 text-[12px] font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700">
             一并联动替换
           </button>
         </p>
@@ -428,15 +428,15 @@ export function BatchSummary({
 /** 统一分组头（含低置信）：吸顶、1.5px 墨线粗底线、宋体名称，数量紧跟名称，右侧「全选 / 取消全选」+ 最右「收起 / 展开」。 */
 function GroupHead({ label, note, count, shown, onToggle, children }: { label: string; note?: string; count: number; shown: boolean; onToggle: () => void; children?: ReactNode }) {
   return (
-    <div className="sticky top-0 z-10 mx-3 flex h-8 items-end justify-between gap-2 border-b-[1.5px] border-ink-900 bg-white pb-1 pt-2" data-group-head>
-      <span className="min-w-0 truncate whitespace-nowrap">
+    <div className="sticky top-0 z-10 mx-3 flex h-8 items-end justify-between gap-2 border-b-[1.5px] border-ink-900 bg-white" data-group-head>
+      <span className="min-w-0 truncate whitespace-nowrap leading-6">
         <span className="font-serif text-[14px] font-bold tracking-[0.06em] text-ink-900">{label}</span>
         {note && <span className="ml-1.5 text-[12px] text-ink-500">{note}</span>}
         <span className="text-[12px] tabular-nums text-ink-500">（{count} 项）</span>
       </span>
-      <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+      <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
         {children}
-        <button type="button" aria-expanded={shown} onClick={onToggle} title={shown ? `收起「${label}」` : `展开「${label}」`} className="rounded-sm px-1 text-[12px] font-medium text-ink-700 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-700" data-group-toggle>
+        <button type="button" aria-expanded={shown} onClick={onToggle} title={shown ? `收起「${label}」` : `展开「${label}」`} className="flex h-6 items-center rounded-sm px-1 text-[12px] font-medium text-ink-700 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-700" data-group-toggle>
           {shown ? "收起" : "展开"}
         </button>
       </span>
@@ -488,7 +488,7 @@ export function ReviewBanner({ count, onKeepAll, busy }: { count: number; onKeep
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 text-[13px] text-amber-900" role="status" data-review-banner>
       <Icon name="alert" className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate">复查新发现 {count} 个疑似词，已默认替换</span>
-      <button type="button" disabled={busy} onClick={onKeepAll} className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium underline decoration-amber-400 underline-offset-4 hover:decoration-amber-800 disabled:opacity-50">
+      <button type="button" disabled={busy} onClick={onKeepAll} className="flex h-6 shrink-0 items-center rounded-sm px-1.5 font-medium underline decoration-amber-400 underline-offset-4 hover:decoration-amber-800 disabled:opacity-50">
         全改保留
       </button>
     </div>

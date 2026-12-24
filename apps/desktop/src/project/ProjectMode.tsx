@@ -83,7 +83,7 @@ export function ProjectMode({ active }: { active: boolean }) {
         </Button>
         <span className="relative">
           <Icon name="search" className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索项目…" aria-label="搜索项目" className="h-8 w-full rounded-md border border-ink-300 pl-7 pr-2 text-[13px] placeholder:text-ink-400" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索项目…" aria-label="搜索项目" className="h-8 w-full rounded-md border border-ink-300 pl-7 pr-2 text-[13px] placeholder:text-ink-500" />
         </span>
       </div>
       {items === null ? (

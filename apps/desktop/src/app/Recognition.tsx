@@ -56,7 +56,7 @@ export function RecognitionCards({ settings, ner, onPick }: { settings: QuickSet
                     </CardTag>
                   )}
                 </span>
-                <span className={`block truncate text-[12px] leading-[16px] ${ok ? "text-ink-500" : "text-ink-400"}`} title={card.line}>
+                <span className="block truncate text-[12px] leading-[16px] text-ink-500" title={card.line}>
                   {card.line}
                 </span>
               </span>
@@ -69,7 +69,7 @@ export function RecognitionCards({ settings, ner, onPick }: { settings: QuickSet
           {LOW_MEMORY_HINT}
         </p>
       )}
-      <button type="button" onClick={() => setComparing(true)} className="rounded-sm px-0.5 text-[12px] font-medium leading-5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" data-compare-open>
+      <button type="button" onClick={() => setComparing(true)} className="-my-0.5 min-h-6 rounded-sm px-0.5 text-[12px] font-medium leading-5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" data-compare-open>
         {COMPARE_ENTRY}
       </button>
       {comparing && <CompareDialog current={current} onClose={() => setComparing(false)} />}

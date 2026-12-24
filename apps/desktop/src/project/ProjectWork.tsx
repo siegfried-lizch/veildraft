@@ -647,7 +647,7 @@ function ProjectMaskView({
           <span className="min-w-0 flex-1 truncate" title={f.blockingError!.message}>
             {f.fileName}：{f.blockingError!.title}
           </span>
-          <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => onReinspect(scan.files.filter((x) => x !== f).map((x) => x.path))}>
+          <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 font-medium underline-offset-2 hover:underline" onClick={() => onReinspect(scan.files.filter((x) => x !== f).map((x) => x.path))}>
             移出此文件
           </button>
         </p>
