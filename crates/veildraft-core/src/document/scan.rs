@@ -273,7 +273,7 @@ impl Gate {
         }
         if decoded.is_none() && (office::xml_part(path) || data.starts_with(b"<")) {
             let xml = std::str::from_utf8(data).map_err(|_| Error::Document)?;
-            let doc = roxmltree::Document::parse(xml).map_err(|_| Error::Document)?;
+            let doc = office::parse(xml)?;
             let mut joined = String::new();
             for n in doc.descendants() {
                 if n.is_text() || n.is_comment() {
@@ -549,7 +549,7 @@ pub(super) fn check(
                 }
                 if office::xml_part(&path) {
                     let xml = std::str::from_utf8(&bytes).map_err(|_| Error::Document)?;
-                    let doc = roxmltree::Document::parse(xml).map_err(|_| Error::Document)?;
+                    let doc = office::parse(xml)?;
                     for node in doc.descendants().filter(|n| n.is_text()) {
                         let parent = node.parent().map(|n| n.tag_name().name()).unwrap_or("");
                         if matches!(parent, "f" | "definedName" | "instrText" | "delInstrText")
@@ -636,7 +636,8 @@ pub(super) fn check(
                         ranges,
                     )?;
                     // CSV 全文含包围引号和双写的引号，不能直接复用解码后字段内的偏移。
-                    let quoted = text.as_bytes()[cell.span.start] == b'"';
+                    // 最后一列为空且文件无换行时，合法区间是 len..len。
+                    let quoted = text[cell.span.clone()].starts_with('"');
                     let mut shift = cell.span.start + usize::from(quoted);
                     let mut last = 0;
                     for r in ranges {
