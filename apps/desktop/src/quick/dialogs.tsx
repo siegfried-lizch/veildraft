@@ -5,6 +5,7 @@ import type { CommandError, EntityKind, QuickBatchListItemDto, QuickBatchMatchCa
 import { useApp } from "../app/context.tsx";
 import { KIND_LABEL, PICK_KINDS, baseName } from "../lib/logic.ts";
 import { whenLabel, type SummaryRow } from "../lib/quick.ts";
+import { keyHint } from "../lib/shell.ts";
 import { ProjectForm, PasswordInput } from "../project/dialogs.tsx";
 import { Button, Checkbox, Dialog, ErrorNotice, Field, Notice, inputCls, useToast } from "../ui/kit.tsx";
 
@@ -21,7 +22,7 @@ export function PasteDialog({ initial = "", title = "粘贴文字", onClose, onS
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
-          <Button variant="primary" disabled={!text.trim()} onClick={() => onSubmit(text)} title="Ctrl+Enter">
+          <Button variant="primary" disabled={!text.trim()} onClick={() => onSubmit(text)} title={keyHint("Ctrl+Enter")}>
             开始识别
           </Button>
         </>

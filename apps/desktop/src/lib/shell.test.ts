@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allowsContextMenu, isBrowserShortcut, isFindShortcut } from "./shell.ts";
+import { allowsContextMenu, isBrowserShortcut, isFindShortcut, keyHint } from "./shell.ts";
 
 const k = (key: string, mods: Partial<{ ctrl: boolean; meta: boolean; shift: boolean; alt: boolean }> = {}) => ({
   key,
@@ -28,4 +28,12 @@ test("右键菜单只在输入框与可选中文本区保留", () => {
   assert.equal(allowsContextMenu(el(true)), true);
   assert.equal(allowsContextMenu(el(false)), false);
   assert.equal(allowsContextMenu(null), false);
+});
+
+test("悬停快捷键按系统书写：Windows 保持 Ctrl 组合，macOS 换成符号且修饰键顺序固定", () => {
+  assert.equal(keyHint("Ctrl+Shift+O", false), "Ctrl+Shift+O");
+  assert.equal(keyHint("Ctrl+Shift+O", true), "⇧⌘O");
+  assert.equal(keyHint("Ctrl+Enter", true), "⌘↩");
+  assert.equal(keyHint("Alt+Enter", true), "⌥↩");
+  assert.equal(keyHint("Ctrl+,", true), "⌘,");
 });

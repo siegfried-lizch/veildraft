@@ -23,6 +23,18 @@ export function isFindShortcut(e: KeyLike): boolean {
   return (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f";
 }
 
+const onMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.platform ?? "");
+
+/** 悬停提示里的快捷键写法：Windows 写 Ctrl+Shift+O，macOS 写 ⇧⌘O。 */
+export function keyHint(combo: string, mac = onMac()): string {
+  if (!mac) return combo;
+  const keys = combo.split("+");
+  const last = keys.pop()!;
+  const mark = { Alt: "⌥", Shift: "⇧", Ctrl: "⌘" } as const;
+  const mods = (Object.keys(mark) as Array<keyof typeof mark>).filter((k) => keys.includes(k)).map((k) => mark[k]);
+  return mods.join("") + (last === "Enter" ? "↩" : last);
+}
+
 interface ClosestLike {
   closest(selector: string): unknown;
 }

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client.ts";
 import { Button, Icon, dialogOpen } from "../ui/kit.tsx";
+import { keyHint } from "../lib/shell.ts";
 import type React from "react";
 
 type Handler = (paths: string[]) => void;
@@ -140,13 +141,13 @@ export function DropSurface({
           {hint}
         </p>
         <div className="mt-3.5 flex flex-nowrap items-center justify-center gap-2">
-          <Button variant="primary" icon="file" onClick={onPick} disabled={disabled} title="Ctrl+O">
+          <Button variant="primary" icon="file" onClick={onPick} disabled={disabled} title={keyHint("Ctrl+O")}>
             选择文件
           </Button>
-          <Button icon="folder" onClick={onPickFolder} disabled={disabled} title="Ctrl+Shift+O">
+          <Button icon="folder" onClick={onPickFolder} disabled={disabled} title={keyHint("Ctrl+Shift+O")}>
             选择文件夹
           </Button>
-          <Button icon="clipboard" onClick={onPaste} disabled={disabled} title="Ctrl+V">
+          <Button icon="clipboard" onClick={onPaste} disabled={disabled} title={keyHint("Ctrl+V")}>
             粘贴文字
           </Button>
           {extra}

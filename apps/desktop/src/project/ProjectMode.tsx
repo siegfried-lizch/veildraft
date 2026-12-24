@@ -10,7 +10,7 @@ import { Button, ErrorNotice, Icon, Spinner, Tabs, useToast, useWindowWidth } fr
 import { HistoryDialog, ProjectForm, UnlockPanel } from "./dialogs.tsx";
 import { ExportPackDialog, ImportPackDialog } from "./PackDialogs.tsx";
 import { ProjectWork } from "./ProjectWork.tsx";
-import { IMPORT_PACK_EVENT } from "../lib/shell.ts";
+import { IMPORT_PACK_EVENT, keyHint } from "../lib/shell.ts";
 import { fileExt } from "../lib/logic.ts";
 import { useDropTarget } from "../work/DropSurface.tsx";
 
@@ -189,7 +189,7 @@ export function ProjectMode({ active }: { active: boolean }) {
           <button type="button" onClick={() => setHistory(true)} title="历史备份（保留最近 10 版）" aria-label="历史备份" className="flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-ink-100">
             <Icon name="history" className="h-4 w-4" />
           </button>
-          <Button size="sm" icon="lock" onClick={() => void lock()} title="锁定后立即清空内存中的解密数据（Ctrl+L）">
+          <Button size="sm" icon="lock" onClick={() => void lock()} title={`锁定后立即清空内存中的解密数据（${keyHint("Ctrl+L")}）`}>
             锁定
           </Button>
         </div>

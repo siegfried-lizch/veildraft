@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, toCommandError } from "../api/client.ts";
 import type { BootstrapDto, CommandError, NerEngineStatusDto, ProjectMutationResult, ProjectSnapshotDto, QuickBatchListItemDto, QuickSettingsDto } from "../api/types.ts";
 import { engineStatus } from "../lib/recognition.ts";
-import { installShellGuards } from "../lib/shell.ts";
+import { installShellGuards, keyHint } from "../lib/shell.ts";
 import { ProjectMode } from "../project/ProjectMode.tsx";
 import { KeyExportDialog } from "../quick/dialogs.tsx";
 import { QuickMode } from "../quick/QuickMode.tsx";
@@ -403,7 +403,7 @@ function TopBar({ ner }: { ner: NerEngineStatusDto }) {
             role="tab"
             aria-selected={mode === t.key}
             tabIndex={mode === t.key ? 0 : -1}
-            title={`Ctrl+${i + 1}`}
+            title={keyHint(`Ctrl+${i + 1}`)}
             onClick={() => setMode(t.key)}
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -413,10 +413,10 @@ function TopBar({ ner }: { ner: NerEngineStatusDto }) {
                 (e.currentTarget.parentElement?.children[(i + 1) % 2] as HTMLElement | undefined)?.focus();
               }
             }}
-            className={`flex items-center gap-1.5 px-5 text-[13px] font-medium tracking-[0.2em] ${mode === t.key ? "bg-ink-900 text-ink-50" : "text-ink-700 hover:bg-ink-100 hover:text-ink-900"}`}
+            className={`relative flex items-center px-5 text-[13px] font-medium tracking-[0.2em] ${mode === t.key ? "bg-ink-900 text-ink-50" : "text-ink-700 hover:bg-ink-100 hover:text-ink-900"}`}
           >
             {t.label}
-            {t.key === "project" && snapshot && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-label="已解锁项目" />}
+            {t.key === "project" && snapshot && <span className="absolute right-2 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-emerald-500" role="img" aria-label="已解锁项目" />}
           </button>
         ))}
       </div>
@@ -439,11 +439,11 @@ function TopBar({ ner }: { ner: NerEngineStatusDto }) {
           )}
         </div>
         {settings.memoryOnlyMode && (
-          <button type="button" onClick={openSettings} title="公用电脑内存模式已开启：临时记录不写入磁盘，关闭软件即销毁" className="h-6 rounded-full bg-amber-100 px-2.5 text-[12px] font-medium text-amber-900 ring-1 ring-inset ring-amber-300 hover:bg-amber-200">
+          <button type="button" onClick={openSettings} title="公用电脑内存模式已开启：临时记录不写入磁盘，关闭软件即销毁" className="h-6 rounded-sm bg-amber-100 px-2 text-[12px] font-medium text-amber-900 ring-1 ring-inset ring-amber-300 hover:bg-amber-200">
             内存模式
           </button>
         )}
-        <button type="button" onClick={openSettings} aria-label="设置与帮助" title="设置与帮助（Ctrl+,）" className="flex h-8 w-8 items-center justify-center rounded-md text-ink-600 hover:bg-ink-100">
+        <button type="button" onClick={openSettings} aria-label="设置与帮助" title={`设置与帮助（${keyHint("Ctrl+,")}）`} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-600 hover:bg-ink-100">
           <Icon name="settings" className="h-[18px] w-[18px]" />
         </button>
       </div>

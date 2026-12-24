@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ReviewBadgeKind } from "../api/types.ts";
 import { RegionLinkDialog } from "./RegionLinkDialog.tsx";
 import { useApp } from "../app/context.tsx";
-import { FIND_EVENT } from "../lib/shell.ts";
+import { FIND_EVENT, keyHint } from "../lib/shell.ts";
 import { BADGE_LABEL, badgeCounts, allSelected, groupRows, pendingLine, pendingShort, regionConflicts, type RegionConflict, regionInKeptPublic, selectTargets, type SummaryGroup, type SummaryRow, type SummaryTotal } from "../lib/quick.ts";
 import { Icon, useToast, MenuButton, type MenuItem } from "../ui/kit.tsx";
 
@@ -475,7 +475,7 @@ function Tag({ tone, children, title }: { tone: "amber" | "slate"; children: Rea
 /** 摘要顶栏右侧次按钮：切到全文补漏（Ctrl+Shift+F）。 */
 export function FullTextButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} title="查看全文补漏（Ctrl+Shift+F）" className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-ink-300 px-2 text-[13px] text-ink-700 hover:border-ink-600 hover:text-ink-900">
+    <button type="button" onClick={onClick} title={`查看全文补漏（${keyHint("Ctrl+Shift+F")}）`} className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border border-ink-300 px-2 text-[13px] text-ink-700 hover:border-ink-600 hover:text-ink-900">
       <Icon name="search" className="h-3.5 w-3.5" />
       全文补漏
     </button>

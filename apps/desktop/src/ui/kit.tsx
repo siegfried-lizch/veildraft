@@ -268,7 +268,7 @@ export function Tabs<K extends string>({
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="flex flex-nowrap rounded-sm border border-ink-800 bg-white">
+    <div role="tablist" aria-label={label} className="flex w-fit flex-nowrap rounded-sm border border-ink-800 bg-white">
       {items.map((it, i) => {
         const active = it.key === value;
         return (
@@ -429,7 +429,7 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 export function Progress({ label, current, total, onCancel, cancelLabel = "取消" }: { label: string; current?: number; total?: number; onCancel?: () => void; cancelLabel?: string }) {
   const pct = total ? Math.min(100, Math.round(((current ?? 0) / total) * 100)) : undefined;
   return (
-    <div role="status" aria-live="polite" className="rounded-lg border border-ink-300 bg-white px-3 py-2.5">
+    <div role="status" aria-live="polite" >
       <div className="flex items-center gap-2.5">
         <Spinner className="h-4 w-4 text-seal-700" />
         <p className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-800">{label}</p>
@@ -439,7 +439,7 @@ export function Progress({ label, current, total, onCancel, cancelLabel = "取�
           </Button>
         )}
       </div>
-      <div className="mt-2 h-[3px] overflow-hidden bg-seal-100">
+      <div className="mt-3 h-[3px] overflow-hidden bg-seal-100" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <div className={`h-full bg-seal-700 ${pct === undefined ? "w-1/3 animate-pulse" : ""}`} style={pct === undefined ? undefined : { width: `${Math.max(pct, 6)}%` }} />
       </div>
     </div>
