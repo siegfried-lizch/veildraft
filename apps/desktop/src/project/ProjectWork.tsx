@@ -2,6 +2,7 @@
 // 额外解锁文字版 PDF、金额等比例缩放（弱保护强确认）、归并到已有实体与确认两字以内短简称；
 // 拖入含代号的回传件自动走项目批次还原（复用同一还原摘要组件）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TaskSlot } from "../lib/task.ts";
 import { api, newTaskId, toCommandError } from "../api/client.ts";
 import type {
   CommandError,
@@ -72,7 +73,7 @@ export function ProjectWork({ active }: { active: boolean }) {
   const [paste, setPaste] = useState(false);
   const [pickFor, setPickFor] = useState<{ source: Source; ids: string[]; queue: string[]; folder?: FolderCtx } | null>(null);
   const [folderScan, setFolderScan] = useState<ScanFolderResponse | null>(null);
-  const cancelled = useRef<string | null>(null);
+  const [tasks] = useState(() => new TaskSlot());
 
   const home = () => setView({ k: "home" });
   const fail = (e: unknown) => {
@@ -86,14 +87,17 @@ export function ProjectWork({ active }: { active: boolean }) {
   const restore = useCallback(
     async (source: Source, queue: string[], batchId?: string, folder?: FolderCtx) => {
       const taskId = newTaskId("restore");
+      tasks.begin(taskId);
       setView({ k: "busy", taskId, label: "正在匹配项目代号并还原内容…" });
       try {
         const preview = await api.previewRestore({ source, batchId, taskId }, onProgress);
+        if (tasks.cancelled(taskId)) return;
         if (preview.report.requiresBatchSelection) {
           setPickFor({ source, ids: preview.report.candidateBatchIds ?? [], queue, folder });
           setView({ k: "home" });
         } else setView({ k: "restore", source, preview, batchId, queue, folder });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(e);
       }
     },
@@ -105,9 +109,11 @@ export function ProjectWork({ active }: { active: boolean }) {
     async (paths: string[], force?: "mask", folder?: FolderCtx) => {
       setError(null);
       const taskId = newTaskId("inspect");
+      tasks.begin(taskId);
       setView({ k: "busy", taskId, label: phaseLabel({ phase: "Reading", current: 0, total: paths.length }, paths), paths });
       try {
         const scan = await api.inspectFiles(paths, taskId, onProgress, folder?.root);
+        if (tasks.cancelled(taskId)) return;
         if (scan.skippedDuplicates.length) toast("warn", `${scan.skippedDuplicates.join("、")} 内容重复，已自动跳过。`);
         const usable = scan.files.filter((f) => !f.blockingError);
         const back = usable.filter((f) => f.risks.some((r) => r.category === "ExistingTokenCollision")).map((f) => f.path);
@@ -128,6 +134,7 @@ export function ProjectWork({ active }: { active: boolean }) {
         // 识别结果只进本次会话的计划，导出成功后才写入项目映射本。
         setView({ k: "mask", scan, folder, again: () => void inspect(paths, "mask", folder) });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(e);
       }
     },
@@ -139,12 +146,15 @@ export function ProjectWork({ active }: { active: boolean }) {
   const scanPaths = useCallback(async (paths: string[]) => {
     setError(null);
     const taskId = newTaskId("folder");
+    tasks.begin(taskId);
     setView({ k: "busy", taskId, label: "正在扫描文件夹结构（已发现 0 份）…", cancel: "取消扫描" });
     try {
       const scan = await scanFolder(paths, "Project", taskId, onProgress);
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "home" });
       setFolderScan(scan);
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       fail(e);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -199,6 +209,7 @@ export function ProjectWork({ active }: { active: boolean }) {
       return;
     }
     const taskId = newTaskId("inspect-text");
+    tasks.begin(taskId);
     setView({ k: "busy", taskId, label: "正在识别公司、人员与敏感标识…" });
     try {
       let scan: DocInspectResponse;
@@ -208,16 +219,18 @@ export function ProjectWork({ active }: { active: boolean }) {
           break;
         } catch (e) {
           const err = toCommandError(e);
-          if (err.code !== "ERR_NER_ENGINE_LOADING" || cancelled.current === taskId) throw err;
+          if (err.code !== "ERR_NER_ENGINE_LOADING" || tasks.cancelled(taskId)) throw err;
           setView((v) => (v.k === "busy" && v.taskId === taskId ? { ...v, label: "正在准备本地识别引擎，准备完成后自动开始识别…" } : v));
           await new Promise((r) => setTimeout(r, 600));
+          if (tasks.cancelled(taskId)) return;
         }
       }
-      if (cancelled.current === taskId) return;
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "mask", scan, again: () => void handleText(text) });
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       const err = toCommandError(e);
-      if (err.code === "ERR_CANCELLED" || cancelled.current === taskId) {
+      if (err.code === "ERR_CANCELLED") {
         toast("ok", "已取消本次识别。");
         setView({ k: "home" });
       } else if (err.code === "ERR_INVALID_INPUT") {
@@ -278,8 +291,10 @@ export function ProjectWork({ active }: { active: boolean }) {
                 total={view.total}
                 cancelLabel={view.cancel ?? "取消识别"}
                 onCancel={() => {
-                  cancelled.current = view.taskId;
-                  void api.cancelTask(view.taskId);
+                  tasks.cancel(view.taskId);
+                  void api.cancelTask(view.taskId).catch(() => {});
+                  toast("ok", view.cancel ? "已取消扫描，未读取任何文件内容。" : "已取消本次识别，未改动任何文件。");
+                  home();
                 }}
               />
             </section>

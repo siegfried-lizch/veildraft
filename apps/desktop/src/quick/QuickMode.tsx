@@ -1,6 +1,7 @@
 // 极速模式：拖入/粘贴 → 自动判流 → 同屏摘要一键导出（≤ 2 步），
 // 回传件拖回 → 按短码与内容自动匹配 → 一键还原（≤ 2 步）。无需建项，本地加密暂存。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TaskSlot } from "../lib/task.ts";
 import { api, newTaskId, toCommandError } from "../api/client.ts";
 import type {
   CommandError,
@@ -129,7 +130,7 @@ export function QuickMode({ active }: { active: boolean }) {
   const [recent, setRecent] = useState<QuickBatchListItemDto[]>([]);
   const [recentLoading, setRecentLoading] = useState(true);
   const [recentError, setRecentError] = useState<CommandError | null>(null);
-  const cancelled = useRef<string | null>(null);
+  const [tasks] = useState(() => new TaskSlot());
 
   const refresh = useCallback(async () => {
     setRecentLoading(true);
@@ -161,9 +162,10 @@ export function QuickMode({ active }: { active: boolean }) {
         return await run();
       } catch (e) {
         const err = toCommandError(e);
-        if (err.code !== "ERR_NER_ENGINE_LOADING" || cancelled.current === taskId) throw err;
+        if (err.code !== "ERR_NER_ENGINE_LOADING" || tasks.cancelled(taskId)) throw err;
         setView((v) => (v.k === "busy" && v.taskId === taskId ? { ...v, label: "正在准备本地识别引擎，准备完成后自动开始识别…" } : v));
         await new Promise((r) => setTimeout(r, 600));
+        if (tasks.cancelled(taskId)) throw err;
       }
     }
   };
@@ -171,11 +173,14 @@ export function QuickMode({ active }: { active: boolean }) {
   const previewRestore = useCallback(
     async (source: QuickInputSource, batchId: string) => {
       const taskId = newTaskId("quick-restore");
+      tasks.begin(taskId);
       busy(taskId, "正在还原并核对代号…");
       try {
         const preview = await api.quickPreviewRestore({ source, batchId, taskId }, onProgress);
+        if (tasks.cancelled(taskId)) return;
         setView({ k: "restore", preview, source, folder: source.kind === "Files" && source.folderRoot ? { root: source.folderRoot, name: baseName(source.folderRoot) } : undefined });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(toCommandError(e));
       }
     },
@@ -193,9 +198,11 @@ export function QuickMode({ active }: { active: boolean }) {
     async (source: QuickInputSource, forceFlow?: "Mask" | "Restore", folder?: FolderCtx) => {
       setError(null);
       const taskId = newTaskId("quick-inspect");
+      tasks.begin(taskId);
       busy(taskId, source.kind === "Files" ? phaseLabel({ phase: "Reading", current: 0, total: source.paths.length }, source.paths) : "正在识别公司、人员与敏感标识…", source.kind === "Files" ? source.paths : undefined);
       try {
         const r = await withEngine(taskId, () => api.quickInspect({ source, taskId, forceFlow }, onProgress));
+        if (tasks.cancelled(taskId)) return;
         if (r.mask?.skippedDuplicates.length) toast("warn", `${r.mask.skippedDuplicates.join("、")} 内容重复，已自动跳过。`);
         if (r.detectedFlow === "UnsupportedOnly") setView({ k: "pdfOnly", items: r.mask?.pdfRedirects ?? [] });
         else if (r.detectedFlow === "Mixed" && r.mixed) setView({ k: "mixed", ...r.mixed, folder });
@@ -210,6 +217,7 @@ export function QuickMode({ active }: { active: boolean }) {
         } else if (r.mask) setView({ k: "mask", data: r.mask, source, folder });
         else setView({ k: "home" });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(toCommandError(e));
       }
     },
@@ -221,12 +229,15 @@ export function QuickMode({ active }: { active: boolean }) {
   const scanPaths = useCallback(async (paths: string[]) => {
     setError(null);
     const taskId = newTaskId("quick-folder");
+    tasks.begin(taskId);
     busy(taskId, "正在扫描文件夹结构（已发现 0 份）…", undefined, "取消扫描");
     try {
       const scan = await scanFolder(paths, "Quick", taskId, onProgress);
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "home" });
       setFolderScan({ scan, paths });
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       fail(toCommandError(e));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -355,8 +366,8 @@ export function QuickMode({ active }: { active: boolean }) {
                 total={view.total}
                 cancelLabel={view.cancel ?? "取消识别"}
                 onCancel={() => {
-                  cancelled.current = view.taskId;
-                  void api.cancelTask(view.taskId);
+                  tasks.cancel(view.taskId);
+                  void api.cancelTask(view.taskId).catch(() => {});
                   toast("ok", view.cancel ? "已取消扫描，未读取任何文件内容。" : "已取消本次识别，未改动任何文件。");
                   setView({ k: "home" });
                 }}
