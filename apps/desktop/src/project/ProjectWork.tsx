@@ -1014,7 +1014,7 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
   let primary: React.ReactNode = null;
   if (view.k === "maskDone") {
     title = `已导出 ${view.result.exportedFiles.length} 份`;
-    sub = view.result.outputRootDir ? `已按原文件夹层级输出到：${view.result.outputRootDir}` : "无遗留原文 · 改完拖回即可还原";
+    sub = view.result.outputRootDir ? `已按原文件夹层级输出到：${view.result.outputRootDir}` : "登记词已复查 · 改完拖回即可还原";
     lines = (
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {view.result.exportedFiles.map((f) => (

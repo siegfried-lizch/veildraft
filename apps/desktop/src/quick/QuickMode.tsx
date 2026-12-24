@@ -1001,7 +1001,7 @@ function MaskDone({ result, copy, onNext }: { result: QuickExportMaskedResponse;
           </p>
           <p className={`mt-2.5 text-[13px] ${keyNeeded ? "flex w-fit items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-900" : "text-ink-600"}`} title={result.memoryOnly ? "内存模式：关闭软件后对照表立即销毁" : `对照表已加密暂存 ${RETENTION_LABEL[result.retention]}`}>
             {keyNeeded && <Icon name="alert" className="h-4 w-4 shrink-0 text-amber-700" />}
-            {keyNeeded ? "关闭即销毁，需还原请先导出钥匙" : `无遗留原文 · 改完${text ? "粘贴" : "拖"}回即可还原`}
+            {keyNeeded ? "关闭即销毁，需还原请先导出钥匙" : `登记词已复查 · 改完${text ? "粘贴" : "拖"}回即可还原`}
           </p>
           {result.outputRootDir && (
             <p className="mt-1 truncate text-[13px] text-ink-600" title={result.outputRootDir}>

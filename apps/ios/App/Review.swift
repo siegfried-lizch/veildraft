@@ -220,7 +220,7 @@ struct MaskView: View {
                 s.context(t.raw)
               } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(t.id + " ×\(t.count)").fontWeight(.semibold).strikethrough(!t.on)
+                  Text(t.id + " ×\(t.count)").fontWeight(.semibold)
                     .foregroundStyle(t.on ? Color.ink : .mute)
                   Text(t.tag).font(.footnote.monospaced()).foregroundStyle(
                     t.on ? Color.seal : .mute)
@@ -497,7 +497,7 @@ struct Done: View {
           ).rotationEffect(.degrees(-6)).fixedSize()
         VStack(alignment: .leading) {
           Text(restoring ? "已完成还原，请核对后使用" : "已完成脱敏，请核对后发送").font(.heading)
-          Text(restoring ? stats(r) : "零敏感原文残留").font(.caption).foregroundStyle(Color.pine)
+          Text(restoring ? stats(r) : "登记词已复查").font(.caption).foregroundStyle(Color.pine)
         }
       }.padding(.vertical, 12)
       if s.path == nil { textActions } else { fileActions }

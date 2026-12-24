@@ -262,8 +262,6 @@ fun Review(d: Desk) {
                                         r.word + " ×" + r.hits,
                                         color = if (r.on) Ink else Mute,
                                         fontWeight = FontWeight.SemiBold,
-                                        textDecoration =
-                                            if (r.on) null else TextDecoration.LineThrough,
                                     )
                                     Text(
                                         if (r.on) r.tag else "保留原文",

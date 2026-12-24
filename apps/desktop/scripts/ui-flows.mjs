@@ -136,7 +136,7 @@ await flow("极速脱敏：拖入 → 一键导出（零弹窗），每次勾选
   assert(req.planVersion === (await planVersion(req.quickSessionId)) && req.planVersion === 5, `导出应带最新计划版本：${req.planVersion}`);
   assert(!req.excludedOriginals.length && !req.includedPublicOriginals.length && req.includedLowConfidenceOriginals === undefined && req.extraManualTerms === undefined, "旧放行数组必须置空");
   assert(req.amountMode === "Mask", "极速模式金额默认必须是遮罩");
-  assert(await js(text("无遗留原文")), "缺少残留核对声明");
+  assert(await js(text("登记词已复查")), "缺少登记词复查提示");
 });
 
 await flow("Ctrl+Enter 触发一键导出", async () => {
