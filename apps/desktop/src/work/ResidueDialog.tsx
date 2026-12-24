@@ -84,7 +84,7 @@ export function ResidueDialog({
         onClose={() => setConfirming(false)}
         footer={
           <>
-            <Button variant="primary" data-autofocus onClick={() => setConfirming(false)}>
+            <Button data-autofocus onClick={() => setConfirming(false)}>
               取消
             </Button>
             <Button variant="danger" onClick={() => onRelease(chosen.map((g) => g.allowKey!))}>
@@ -116,7 +116,7 @@ export function ResidueDialog({
           <Button variant="primary" data-autofocus onClick={onClose}>
             返回摘要
           </Button>
-          <Button variant="danger" disabled={!chosen.length} onClick={() => setConfirming(true)}>
+          <Button variant="dangerOutline" disabled={!chosen.length} onClick={() => setConfirming(true)}>
             放行所选
           </Button>
         </>

@@ -69,12 +69,14 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
 }
 
 // ---------- 按钮 ----------
-type Variant = "primary" | "secondary" | "ghost" | "danger" | "quiet";
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "dangerOutline" | "quiet";
 const VARIANT: Record<Variant, string> = {
   primary: "bg-seal-700 text-white tracking-[0.06em] hover:bg-seal-800 active:bg-seal-900 disabled:bg-ink-200 disabled:text-ink-600 shadow-sm",
   secondary: "bg-white text-ink-800 border border-ink-300 hover:border-ink-600 hover:text-ink-900 active:bg-ink-100 disabled:text-ink-500 disabled:bg-ink-50 disabled:border-ink-200",
   ghost: "bg-transparent text-ink-700 hover:bg-ink-100 hover:text-ink-900 active:bg-ink-200 disabled:text-ink-500",
   danger: "bg-rose-700 text-white hover:bg-rose-800 active:bg-rose-900 disabled:bg-ink-200 disabled:text-ink-600",
+  // 弹窗里已有实心主按钮（如「返回摘要」「导出钥匙」）时，销毁类动作只描边，不并排两块红。
+  dangerOutline: "bg-white text-rose-700 border border-rose-300 hover:border-rose-700 hover:bg-rose-50 active:bg-rose-50 disabled:text-ink-500 disabled:bg-ink-50 disabled:border-ink-200",
   quiet: "bg-transparent text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:text-ink-500 px-1!",
 };
 
@@ -358,13 +360,13 @@ export function Dialog({
       }}
     >
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={`flex max-h-[calc(100vh-48px)] w-full ${width} flex-col overflow-hidden rounded-xl border border-ink-300 bg-white shadow-2xl ${bar}`}>
-        <div className="flex items-start justify-between gap-4 border-b border-ink-900 px-5 py-3">
+        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-ink-900 px-5 py-2">
           <h2 id={titleId} tabIndex={-1} className="font-serif text-[17px] font-bold leading-snug tracking-[0.02em] text-ink-900">
             {title}
           </h2>
           {dismissible && onClose && (
-            <button type="button" onClick={onClose} className="-mr-2 rounded-lg p-2 text-ink-500 hover:bg-ink-100" aria-label="关闭">
-              <Icon name="cross" />
+            <button type="button" onClick={onClose} className="-mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100 hover:text-ink-900" aria-label="关闭">
+              <Icon name="cross" className="h-4 w-4" />
             </button>
           )}
         </div>

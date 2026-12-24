@@ -171,7 +171,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
                     </Button>
                   </p>
                 )}
-                <Button size="sm" variant="danger" disabled={!total} onClick={() => setClearing(true)}>
+                <Button size="sm" variant="dangerOutline" disabled={!total} onClick={() => setClearing(true)}>
                   清空记录{total ? `（${total} 条）` : ""}
                 </Button>
               </div>

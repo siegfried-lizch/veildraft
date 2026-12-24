@@ -485,7 +485,7 @@ function CloseGuard({ pending, onBack, onRefresh }: { pending: QuickBatchListIte
           </Button>
           <Button onClick={onBack}>转为项目</Button>
           <Button
-            variant="danger"
+            variant="dangerOutline"
             busy={busy}
             onClick={async () => {
               setBusy(true);

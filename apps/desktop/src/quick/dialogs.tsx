@@ -310,7 +310,7 @@ export function ConfirmDialog({ title, children, confirm, danger = true, onClose
       onClose={busy ? undefined : onClose}
       footer={
         <>
-          <Button variant="primary" data-autofocus onClick={onClose} disabled={busy}>
+          <Button data-autofocus onClick={onClose} disabled={busy}>
             取消
           </Button>
           <Button
