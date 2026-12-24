@@ -407,3 +407,91 @@ fn active_alias_and_overlay_use_original_unicode_spans() {
     oversized.overlay.extra_originals = vec!["词".into(); 501];
     assert!(view::page(view::sections("正文", "词"), &[], None, oversized).is_err());
 }
+
+#[test]
+fn ai_notice_only_at_the_start_of_returned_text() {
+    use veildraft_core::document::{AI_NOTICE, for_ai};
+    let mut p = project("虚构甲样本");
+    let body = "  [公司A]确认。 \n";
+    let expected = "  虚构甲样本确认。 \n";
+    for text in [
+        for_ai(body, true),
+        format!(" \t\r\n{AI_NOTICE}  \r\n\r\n{body}"),
+    ] {
+        for record in [false, true] {
+            let result = p
+                .text_restore_inline(&text, Selection::default(), record)
+                .unwrap();
+            assert_eq!(result.report.total_suspect_count, 0);
+            assert_eq!(result.report.total_exact_count, 1);
+            assert_eq!(result.data, expected.as_bytes());
+        }
+    }
+    let empty = Project::new("合成项目".into()).unwrap();
+    for text in [
+        format!("引用：{AI_NOTICE}\n\n正文"),
+        format!("{AI_NOTICE}\n正文"),
+        format!("{AI_NOTICE}补充\n\n正文"),
+        format!("{}\n\n正文", AI_NOTICE.replace("真实信息", "示例")),
+        "  普通正文 \r\n".into(),
+    ] {
+        let result = empty
+            .doc_preview_restore(input(&text, &Policy::default()), Selection::default())
+            .unwrap();
+        assert_eq!(result.data, text.as_bytes());
+    }
+}
+
+#[test]
+fn ai_notice_does_not_shift_confirmations_or_pollute_batch_matching() {
+    use veildraft_core::{document::for_ai, quick::masked_content};
+    let mut p = project("虚构甲样本");
+    let text = for_ai("😀公司A", true);
+    let policy = Policy::default();
+    let doc = Input {
+        format: Format::Md,
+        ..input(&text, &policy)
+    };
+    assert_eq!(masked_content(doc).unwrap(), "😀公司A");
+    let result = p.doc_preview_restore(doc, Selection::default()).unwrap();
+    assert_eq!(result.report.total_suspect_count, 1);
+    let check = result.report.suspect_items[0].confirmation().unwrap();
+    assert_eq!(check.range.start, "😀".len());
+    let saved = p
+        .save_confirmed(doc, Selection::default(), &[check])
+        .unwrap();
+    assert_eq!(saved.data, "😀虚构甲样本".as_bytes());
+}
+
+#[test]
+fn ai_notice_examples_do_not_become_five_suspects_or_change_the_bom() {
+    use veildraft_core::document::for_ai;
+    let p = Project::new("合成项目".into()).unwrap();
+    let policy = Policy::default();
+    let body = "  正文\r\n";
+    let wrapped = for_ai(body, true);
+    let utf16 = |s: &str| {
+        "\u{feff}"
+            .encode_utf16()
+            .chain(s.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    for (bytes, expected) in [
+        (wrapped.as_bytes().to_vec(), body.as_bytes().to_vec()),
+        (utf16(&wrapped), utf16(body)),
+    ] {
+        let result = p
+            .doc_preview_restore(
+                Input {
+                    format: Format::Txt,
+                    data: &bytes,
+                    policy: &policy,
+                },
+                Selection::default(),
+            )
+            .unwrap();
+        assert_eq!(result.report.total_suspect_count, 0);
+        assert_eq!(result.data, expected);
+    }
+}
