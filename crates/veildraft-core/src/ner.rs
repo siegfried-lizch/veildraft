@@ -261,12 +261,16 @@ pub fn matching_ranges(text: &str, word: &str) -> Vec<Range<usize>> {
     if key.is_empty() {
         return vec![];
     }
-    let (s, map) = normalize(text);
-    let view = Compact::new(&s);
+    // 手动补词也可能扫描整个长段落，只在命中时回查两端的字形边界。
+    let map = Projection::new(text);
+    let view = Compact::new(&map.text);
     view.text
         .match_indices(&key)
         .filter_map(|(at, _)| {
-            Some(map[view.offsets[at]]?..map[view.offsets[at + key.len() - 1] + 1]?)
+            Some(
+                map.original(view.offsets[at])?
+                    ..map.original(view.offsets[at + key.len() - 1] + 1)?,
+            )
         })
         .collect()
 }
@@ -830,6 +834,22 @@ mod tests {
         for (i, at) in expected.iter().enumerate() {
             assert_eq!(map.original(i), *at, "{s} {i}");
         }
+    }
+
+    #[test]
+    fn manual_matches_preserve_grapheme_edges_and_skip_only_inner_spaces() {
+        let text = "  ㍿ Ａ\u{200b}Ｂ  株式会社AB  ";
+        let matches: Vec<_> = matching_ranges(text, "株式会社AB")
+            .into_iter()
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(matches, ["㍿ Ａ\u{200b}Ｂ", "株式会社AB"]);
+        assert!(matching_ranges("㍿", "会社").is_empty());
+        assert!(matching_ranges("㍿", "株式").is_empty());
+        let body = format!("{}沈虚甲", "合成材料。".repeat(65536));
+        let tail = matching_ranges(&body, "沈虚甲");
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0], body.len() - "沈虚甲".len()..body.len());
     }
 
     #[test]
