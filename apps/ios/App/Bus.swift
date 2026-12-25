@@ -13,11 +13,25 @@ extension Dictionary where Key == String, Value == Any {
 struct Problem: Error, Identifiable {
   let id = UUID()
   let info: Object
-  var action: Route {
-    Route.reasons[info.obj("detail").str("reason")] ?? Route.codes[info.str("code")] ?? .dismiss
+  let action: Route
+
+  init(_ info: Object, command: String = "") {
+    let code = info.str("code")
+    // 口令操作开始前模型已经卸载，切换识别方式无法腾出更多内存。
+    if code == "ERR_MOBILE_MEMORY_EXCEEDED",
+      ["quick_export_key_file", "quick_import_key_file", "pack_inspect_readonly"].contains(command)
+    {
+      self.info = [
+        "code": code, "title": "手机当前可用内存不足",
+        "message": "请稍后重试并重新输入口令，无需更改识别方式。",
+      ]
+      action = .dismiss
+    } else {
+      self.info = info
+      action = Route.reasons[info.obj("detail").str("reason")] ?? Route.codes[code] ?? .dismiss
+    }
   }
-  init(_ info: Object) { self.info = info }
-  init(_ title: String) { info = ["title": title] }
+  init(_ title: String) { self.init(["title": title]) }
 }
 
 enum Bus {
@@ -92,7 +106,7 @@ enum Bus {
     guard let r = try JSONSerialization.jsonObject(with: data) as? Object, r.num("v") == 1,
       r.str("id") == id
     else { throw Problem("未能确认处理结果") }
-    guard r.yes("ok") else { throw Problem(r.obj("error")) }
+    guard r.yes("ok") else { throw Problem(r.obj("error"), command: command) }
     let result = r.obj("data")
     guard result.num("failedFiles") == 0, result.num("failedCount") == 0 else {
       throw Problem("部分文件未清理，请重试")

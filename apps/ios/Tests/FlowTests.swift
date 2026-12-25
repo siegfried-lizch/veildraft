@@ -14,6 +14,33 @@ final class FlowTests: XCTestCase {
       throw problem
     }
   }
+  @MainActor func testPasswordMemoryPressureKeepsRecognitionAndPendingFile() {
+    let info: Object = ["code": "ERR_MOBILE_MEMORY_EXCEEDED"]
+    for command in ["quick_export_key_file", "quick_import_key_file", "pack_inspect_readonly"] {
+      let problem = Problem(info, command: command)
+      XCTAssertEqual(problem.info.str("code"), info.str("code"))
+      XCTAssertTrue(problem.info.str("message").contains("口令"))
+      XCTAssertEqual(problem.action, .dismiss)
+      guard problem.action == .dismiss else { continue }
+      let store = Store()
+      let exporting = command == "quick_export_key_file"
+      store.page = exporting ? .records : .unlock
+      store.prefs = ["recognitionMode": "localLite"]
+      let file = exporting ? nil : URL.temporaryDirectory.appendingPathComponent("sample.vdkey")
+      store.path = file
+      store.failure(problem)
+      store.resolve(problem)
+      XCTAssertEqual(store.page, exporting ? .records : .unlock)
+      XCTAssertEqual(store.path, file)
+      XCTAssertEqual(store.prefs.str("recognitionMode"), "localLite")
+      XCTAssertTrue(store.busy.isEmpty)
+      XCTAssertNil(store.retry)
+    }
+    XCTAssertEqual(Problem(info, command: "quick_inspect_input").action, .useRuleOnly)
+    XCTAssertEqual(
+      Problem(["code": "ERR_NER_ENGINE_LOADING"], command: "quick_inspect_input").action,
+      .useRuleOnly)
+  }
   @MainActor func testRegionReview() async throws {
     let s = Store()
     s.start()
