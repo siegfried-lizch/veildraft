@@ -4,7 +4,7 @@ enum Route: String {
   case rescan = "重新识别"
   case risks = "去处理"
   case review = "去核对"
-  case importKey = "导入钥匙"
+  case importKey = "导入钥匙或交接包"
   case useRuleOnly = "改用纯规则"
   case home = "返回首页"
   static let codes: [String: Route] = [

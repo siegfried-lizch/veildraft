@@ -175,6 +175,18 @@ func makeTarget(_ r: Object, _ project: Bool) -> Object {
     "shortCode": r.str("shortCode"), "createdAt": r.num(project ? "importedAt" : "createdAt"),
   ]
 }
+struct RecordAction: ButtonStyle {
+  var danger = false
+  @Environment(\.isEnabled) private var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.font(.subheadline.weight(.medium)).padding(.horizontal, 12)
+      .frame(minWidth: 44, minHeight: 44)
+      .foregroundStyle(danger ? Color.blood : Color.ink)
+      .background(configuration.isPressed ? Color.wash : Color.sheet)
+      .overlay(RoundedRectangle(cornerRadius: 3).stroke(danger ? Color.sealLine : Color.line))
+      .opacity(enabled ? 1 : 0.5)
+  }
+}
 struct Records: View {
   @EnvironmentObject var s: Store
   @State var deleting = false
@@ -207,9 +219,9 @@ struct Records: View {
           Button("全部清空") {
             id = ""
             deleting = true
-          }.foregroundStyle(Color.blood).disabled(s.batches.isEmpty)
+          }.buttonStyle(RecordAction(danger: true)).disabled(s.batches.isEmpty)
         }
-      }.padding(.horizontal, 16)
+      }.buttonStyle(RecordAction()).padding(.horizontal, 16)
       let items = s.projects ? s.packs : s.batches
       if items.isEmpty { Text(s.projects ? "暂无导入的项目" : "暂无极速记录").note().padding(.horizontal, 16) }
       ScrollView {
@@ -257,11 +269,14 @@ struct Records: View {
             s.panel = .key
           }
         }
+      }.buttonStyle(RecordAction())
+      HStack {
+        Spacer()
         Button(project ? "移除本地副本" : "立即销毁") {
           id = key
           deleting = true
         }.foregroundStyle(Color.blood)
-      }.font(.footnote)
+      }.buttonStyle(RecordAction(danger: true))
       Dot()
     }.padding(8).background(key == s.highlight ? Color.wash : .sheet)
   }
@@ -329,7 +344,7 @@ struct Choice: View {
           }
           Dot()
         }
-        Button("导入钥匙或包") { s.pick(false) }
+        Button(Route.importKey.rawValue) { s.pick(false) }
         Button("按原文脱敏") { s.inspect(force: true) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
     }

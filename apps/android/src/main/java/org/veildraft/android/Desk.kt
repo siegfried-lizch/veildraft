@@ -111,6 +111,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
     private fun launchWork(
         label: String = "正在处理…",
         cancelable: Boolean = false,
+        retryAction: (() -> Unit)? = null,
         body: suspend () -> Unit,
     ) {
         if (busy.isNotEmpty()) return
@@ -183,8 +184,9 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                                 { launchWork { cleanup("Inbox") } }
                             }
                             page == Page.Import || sheet == "导出还原钥匙" -> null
+                            retryAction != null -> retryAction
                             else -> {
-                                { launchWork(label, cancelable, body) }
+                                { launchWork(label, cancelable, body = body) }
                             }
                         }
                 }
@@ -471,7 +473,11 @@ class Desk(val app: Application) : AndroidViewModel(app) {
 
     fun export(allow: Set<String> = emptySet()) {
         val restore = page == Page.Restore
-        launchWork(if (restore) "正在还原…" else "正在复查导出内容是否有残留…", !restore) {
+        launchWork(
+            if (restore) "正在还原…" else "正在复查导出内容是否有残留…",
+            !restore,
+            retryAction = { export() },
+        ) {
             sheet = ""
             hits = emptyList()
             val policies = JSONArray()
@@ -503,7 +509,6 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                             "confirmedPublicResidueAllow" to JSONArray(allow),
                         ),
                     ) ?: return@launchWork
-            if (allow.isNotEmpty()) result.put("publicReleased", true)
             page = Page.Done
             text = ""
             plan = Obj()

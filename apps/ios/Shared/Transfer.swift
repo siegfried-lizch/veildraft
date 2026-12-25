@@ -86,15 +86,17 @@ enum Transfer {
     let name: String
     let text: Bool
   }
-  static func send(_ url: URL, name: String, text: Bool) throws {
+  static func send(_ url: URL, name: String, text: Bool) throws -> Int64 {
     let base = try root()
     let stage = base.appendingPathComponent(UUID().uuidString + ".writing")
     try fm.createDirectory(at: stage, withIntermediateDirectories: false)
     do {
-      _ = try copy(url, into: stage, name: name)
+      let copyURL = try copy(url, into: stage, name: name)
+      let size = try copyURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
       let data = try JSONEncoder().encode(Manifest(name: name, text: text))
       try data.write(to: stage.appendingPathComponent("manifest"), options: .completeFileProtection)
       try fm.moveItem(at: stage, to: stage.deletingPathExtension().appendingPathExtension("ready"))
+      return Int64(size)
     } catch {
       try? fm.removeItem(at: stage)
       throw error

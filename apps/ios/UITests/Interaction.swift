@@ -38,7 +38,13 @@ final class Interaction: XCTestCase {
     editor.typeText("13800138000")
     tap("开始识别")
     XCTAssertTrue(app.buttons["一键脱敏"].waitForExistence(timeout: 20))
+    let choice = app.buttons["13800138000，当前替换"].firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5))
+    XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
     capture("核对")
+    choice.tap()
+    tap("13800138000，当前保留")
+    XCTAssertTrue(choice.waitForExistence(timeout: 5))
     tap("一键脱敏")
     XCTAssertTrue(app.buttons["复制给 AI"].waitForExistence(timeout: 20))
     capture("完成")
@@ -53,9 +59,13 @@ final class Interaction: XCTestCase {
     }
     XCTAssertTrue(ext.waitForExistence(timeout: 6))
     ext.tap()
-    XCTAssertTrue(app.staticTexts["已转交素稿，请打开素稿继续"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["只存在这台手机里。打开素稿就会接着处理。"].waitForExistence(timeout: 8))
+    let accept = app.buttons["好"].firstMatch
+    let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: accept)
+    wait(for: [visible], timeout: 5)
+    XCTAssertGreaterThanOrEqual(accept.frame.height, 44)
     capture("转交")
-    tap("知道了")
+    tap("好")
     tap("再脱敏一段")
     if !app.buttons["确认还原"].waitForExistence(timeout: 9) {
       let record = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "粘贴文字")).firstMatch

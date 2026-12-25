@@ -49,8 +49,9 @@ class GuardTest {
         }
         assertEquals(44, reasons.size)
         assertEquals("知道了", reasons["Overlap"])
-        assertEquals("导入钥匙", codes["ERR_QUICK_BATCH_NOT_FOUND"])
-        assertTrue(codes.values.all { it.length <= 6 })
+        assertEquals("导入钥匙或交接包", codes["ERR_QUICK_BATCH_NOT_FOUND"])
+        assertEquals(IMPORT_ACTION, codes["ERR_QUICK_BATCH_UNDECRYPTABLE_FOREIGN_HOST"])
+        assertTrue(codes.values.all { it == IMPORT_ACTION || it.length <= 6 })
     }
 
     @Test
@@ -75,6 +76,14 @@ class GuardTest {
             t,
             t in ui,
         )
+    }
+
+    @Test
+    fun readableSize() {
+        assertEquals("0 KB", fileSize(0))
+        assertEquals("1 KB", fileSize(1))
+        assertEquals("48 KB", fileSize(48 * 1024))
+        assertEquals("1.5 MB", fileSize(1536 * 1024))
     }
 
     @Test

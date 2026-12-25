@@ -1668,23 +1668,40 @@ fn inputs<'a>(p: &'a Prepared<'a>) -> Vec<Input<'a>> {
 }
 
 /// 前端只能传具体代号；壳层换算成核心要求的词条键，未知代号直接拒绝。
-fn public_words(project: &Project, tags: &[String]) -> CmdResult<BTreeSet<String>> {
-    tags.iter()
-        .map(|tag| {
-            project
-                .entities()
-                .iter()
-                .filter(|e| e.active && !e.from_blocklist())
-                .flat_map(|e| &e.aliases)
-                .find(|a| {
+fn public_words<'a>(
+    project: &Project,
+    tags: impl Iterator<Item = &'a String>,
+) -> CmdResult<BTreeSet<String>> {
+    tags.map(|tag| {
+        project
+            .entities()
+            .iter()
+            .filter(|e| e.active && !e.from_blocklist())
+            .flat_map(|e| &e.aliases)
+            .find(|a| {
+                a.confirmed
+                    && !project.rules().blocked(&a.original)
+                    && a.tag.as_deref() == Some(tag.as_str())
+            })
+            .map(|a| normalized(&a.original))
+            .ok_or_else(|| CommandError::new(Code::InvalidInput))
+    })
+    .collect()
+}
+
+fn releasable(project: &Project, leak: &Leak) -> bool {
+    leak.entity.is_some_and(|id| {
+        project.entities().iter().any(|e| {
+            e.id == id
+                && e.active
+                && !e.from_blocklist()
+                && e.aliases.iter().any(|a| {
                     a.confirmed
+                        && a.tag.as_ref() == Some(&leak.tag)
                         && !project.rules().blocked(&a.original)
-                        && a.tag.as_deref() == Some(tag.as_str())
                 })
-                .map(|a| normalized(&a.original))
-                .ok_or_else(|| CommandError::new(Code::InvalidInput))
         })
-        .collect()
+    }) && !project.rules().blocked(&leak.original)
 }
 
 fn leak_error(project: &Project, scan: &Scan, leaks: &[Leak]) -> CommandError {
@@ -1707,7 +1724,7 @@ fn leak_error(project: &Project, scan: &Scan, leaks: &[Leak]) -> CommandError {
                 "matchedTag": l.tag,
                 "entityId": l.entity.map(|e| hex(&e)).unwrap_or_else(||format!("amount:{}",l.tag)),
                 "original":l.original,"location":l.part,"snippet":l.snippet,
-                "allowKey":entity.filter(|e|!e.from_blocklist()&&!project.rules().blocked(&l.original)).and_then(|e|e.aliases.iter().find(|a|a.confirmed&&a.tag.as_ref()==Some(&l.tag))).map(|_|&l.tag),
+                "allowKey":releasable(project,l).then_some(&l.tag),
                 "isAmount":kind==Some(document::NumericKind::Amount),"numericKind":kind,
                 "fromBlocklist": entity.is_some_and(|e| e.from_blocklist()) || project.rules().blocked(&l.original),
                 "hitCount": l.count,

@@ -1,5 +1,7 @@
 package org.veildraft.android
 
+const val IMPORT_ACTION = "导入钥匙或交接包"
+
 val codes =
     mapOf(
         "ERR_INVALID_INPUT" to "知道了",
@@ -31,8 +33,8 @@ val codes =
         "ERR_CANCELLED" to "知道了",
         "ERR_INTERNAL" to "重试",
         "ERR_QUICK_PDF_REQUIRES_PROJECT" to "知道了",
-        "ERR_QUICK_BATCH_NOT_FOUND" to "导入钥匙",
-        "ERR_QUICK_BATCH_UNDECRYPTABLE_FOREIGN_HOST" to "导入钥匙",
+        "ERR_QUICK_BATCH_NOT_FOUND" to IMPORT_ACTION,
+        "ERR_QUICK_BATCH_UNDECRYPTABLE_FOREIGN_HOST" to IMPORT_ACTION,
         "ERR_QUICK_BATCH_AMBIGUOUS" to "知道了",
         "ERR_QUICK_MEMORY_MODE_KEY_REQUIRED" to "知道了",
         "ERR_NER_ENGINE_LOADING" to "改用纯规则",

@@ -7,13 +7,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.launch
 
 fun plannedCount(total: Int, anchors: Int, excluded: Int, enabled: Boolean): Int =
     if (enabled) maxOf(anchors, total - excluded) else anchors
@@ -119,14 +116,6 @@ fun Review(d: Desk) {
             list.scrollToItem(0)
         }
     }
-    var marked by remember { mutableStateOf("") }
-    val motion =
-        android.provider.Settings.Global.getFloat(
-            LocalContext.current.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) > 0f
-    val scope = rememberCoroutineScope()
     fun toggle(rows: List<Term>, on: Boolean, checked: Boolean = false) {
         val regions = rows.filter { it.group == 6 }
         if (on && regions.isNotEmpty() && !checked) {
@@ -188,42 +177,25 @@ fun Review(d: Desk) {
     val filtered =
         terms
             .filter { it.word.contains(query, true) || it.tag.contains(query, true) }
-            .groupBy { it.group }
+            .groupBy { if (it.pending) -1 else it.group }
             .toSortedMap()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Title("将替换 $selected 处敏感词" + if (count > 0) " · $count 处数据" else "", size = 17)
-        Field(query, "搜索原文或代号") { query = it }
-        if (d.notice.isNotEmpty())
-            Strip {
-                Note(d.notice, Ochre)
-                if (d.scan.b("modelSkippedDueToLength")) Act("改用模型重扫") { d.rescan(true, true) }
-                Act("知道了") { d.notice = "" }
-            }
-        if (pending.isNotEmpty())
-            Strip {
-                Note("${pending.size} 个短简称待确认", Ochre)
-                Act("定位") {
-                    query = ""
-                    closed = emptySet()
-                    val first = pending.minBy { it.group }
-                    val index =
-                        terms.count { it.group < first.group } +
-                            terms.map { it.group }.distinct().count { it < first.group } +
-                            terms.filter { it.group == first.group }.indexOf(first)
-                    scope.launch {
-                        withFrameNanos {}
-                        if (motion) list.animateScrollToItem(index) else list.scrollToItem(index)
-                        if (motion) {
-                            marked = first.word
-                            kotlinx.coroutines.delay(1600)
-                            marked = ""
-                        }
-                    }
+        val inset = Modifier.padding(horizontal = 16.dp)
+        Column(inset, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Title("将替换 $selected 处敏感词" + if (count > 0) " · $count 处数据" else "", size = 17)
+            Field(query, "搜索原文或代号") { query = it }
+            if (d.notice.isNotEmpty())
+                Strip {
+                    Note(d.notice, Ochre)
+                    if (d.scan.b("modelSkippedDueToLength")) Act("改用模型重扫") { d.rescan(true, true) }
+                    Act("知道了") { d.notice = "" }
                 }
-                Act("全替换") { toggle(pending, true) }
-                Act("全保留") { toggle(pending, false) }
-            }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(Sheet), state = list) {
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            state = list,
+        ) {
             if (filtered.isEmpty())
                 item {
                     if (query.isEmpty()) Note("未发现需要替换的敏感词")
@@ -237,79 +209,107 @@ fun Review(d: Desk) {
                 val open = g !in closed || query.isNotEmpty()
                 stickyHeader {
                     Column(Modifier.background(Paper)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Column(Modifier.weight(1f)) {
-                                Title(groups[g] + "（${rows.size}）")
+                                Title((if (g < 0) "待确认简称" else groups[g]) + "（${rows.size}）")
                                 if (g >= 5) Note(if (g == 7) "默认不替换" else "默认保留")
                             }
-                            val all = rows.all { it.on && !it.pending }
-                            Act(if (all) "取消全选" else "全选") { toggle(rows, !all) }
-                            Act(if (open) "收起" else "展开") {
-                                closed = if (open) closed + g else closed - g
+                            if (g < 0) {
+                                Act("全替换") { toggle(rows, true) }
+                                Act("全保留") { toggle(rows, false) }
+                            } else {
+                                val all = rows.all { it.on }
+                                Act(if (all) "取消全选" else "全选") { toggle(rows, !all) }
+                                Act(if (open) "收起" else "展开") {
+                                    closed = if (open) closed + g else closed - g
+                                }
                             }
                         }
                         Line()
                     }
                 }
                 if (open)
-                    items(rows) { r ->
-                        Column(
-                            Modifier.background(if (r.pending) Pending else Sheet)
-                                .border(1.dp, if (marked == r.word) Seal else Color.Transparent)
+                    items(rows, key = { it.word }) { r ->
+                        Row(
+                            Modifier.fillMaxWidth().background(if (r.pending) Pending else Sheet)
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                Modifier.heightIn(min = 54.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                Modifier.weight(1f).clickable { d.context(r) }
+                                    .heightIn(min = 48.dp).padding(4.dp)
                             ) {
-                                Checkbox(r.on, { toggle(listOf(r), it) }, enabled = !r.mandatory)
-                                Column(
-                                    Modifier.weight(1f).clickable { d.context(r) }.padding(6.dp)
-                                ) {
-                                    Text(
-                                        r.word + " ×" + r.hits,
-                                        color = if (r.on) Ink else Mute,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        if (r.on) r.tag else "保留原文",
-                                        color = if (r.on) Seal else Mute,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                    )
-                                    if (r.reason.isNotBlank()) Note(r.reason)
-                                }
-                                if (r.mandatory) Note("必替", Danger)
+                                Text(
+                                    r.word,
+                                    color = if (r.on || r.pending) Ink else Mute,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                val detail = if (r.pending) "两字简称，请确认" else if (r.on) r.tag else "保留原文"
+                                Note("$detail · ${r.hits} 处", if (r.pending) Ochre else if (r.on) Seal else Mute)
+                                if (r.reason.isNotBlank()) Note(r.reason)
                             }
-                            if (r.pending)
-                                Strip {
-                                    Note("待确认", Ochre)
-                                    Act("确认替换") { toggle(listOf(r), true) }
-                                    Act("不替换") { toggle(listOf(r), false) }
+                            if (r.pending) {
+                                Act("替换") { toggle(listOf(r), true) }
+                                Act("保留") { toggle(listOf(r), false) }
+                            } else {
+                                if (r.mandatory) Note("必替", Danger)
+                                Act(
+                                    if (r.on) "替换" else "保留",
+                                    on = r.on,
+                                    enabled = !r.mandatory,
+                                    reviewChoice = true,
+                                ) {
+                                    toggle(listOf(r), !r.on)
                                 }
-                            HorizontalDivider(color = Rule)
+                            }
                         }
+                        HorizontalDivider(color = Rule)
                     }
+            }
+            if (numbers.keys.any { n.n(it + "Count") > 0 }) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Title("数值", size = 17)
+                        Spacer(Modifier.weight(1f))
+                        Note("点开逐类设置")
+                    }
+                    Line()
+                }
+                numbers.forEach { (k, t) ->
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().background(Sheet)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                    d.sheet = "数值处理"
+                                }.heightIn(min = 52.dp).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Body(t)
+                            Note("${n.n(k + "Count")} 处")
+                            Spacer(Modifier.weight(1f))
+                            Note("${modes[d.options[k]]}  ›", if (d.options[k] == "Pass") Mute else Seal)
+                        }
+                        HorizontalDivider(color = Rule)
+                    }
+                }
             }
         }
         Line()
         if (d.isFile && (d.risks.isNotEmpty() || d.blocked))
-            Act("文档风险", Modifier.fillMaxWidth()) { d.sheet = "文档风险" }
-        if (numbers.keys.any { n.n(it + "Count") > 0 })
-            Strip {
-                numbers.forEach { (k, t) ->
-                    Act(
-                        t + " " + n.n(k + "Count") + " · " + modes[d.options[k]],
-                        accented = d.options[k] != "Pass",
-                    ) {
-                        d.sheet = "数值处理"
-                    }
-                }
-            }
-        if (d.blocked) Note("请先处理文档风险", Danger)
-        else if (pending.isNotEmpty()) Note("请先确认短简称", Ochre)
+            Act("文档风险", inset.fillMaxWidth()) { d.sheet = "文档风险" }
         Act(
-            if (d.isFile) "一键导出" else "一键脱敏",
-            Modifier.fillMaxWidth(),
+            when {
+                pending.isNotEmpty() -> "还有 ${pending.size} 个简称待确认"
+                d.blocked -> "请先处理文档风险"
+                d.isFile -> "一键导出"
+                else -> "一键脱敏"
+            },
+            inset.fillMaxWidth(),
             true,
             enabled = !d.blocked && pending.isEmpty(),
         ) {

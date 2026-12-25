@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 
 @testable import VeilDraft
 
@@ -40,6 +41,24 @@ final class FlowTests: XCTestCase {
     XCTAssertEqual(
       Problem(["code": "ERR_NER_ENGINE_LOADING"], command: "quick_inspect_input").action,
       .useRuleOnly)
+  }
+  @MainActor func testPendingAliasChoices() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    s.text = "星河能源有限公司（以下简称“星河”）通知星河办理。"
+    s.inspect()
+    try await wait(s)
+    let alias = try XCTUnwrap(Term.rows(s.mask, s.kept).first { $0.id == "星河" })
+    XCTAssertTrue(alias.pending)
+    for replace in [false, true] {
+      s.edit([alias.change(replace)])
+      try await wait(s)
+      let row = try XCTUnwrap(Term.rows(s.mask, s.kept).first { $0.id == alias.id })
+      XCTAssertFalse(row.pending)
+      XCTAssertEqual(row.on, replace)
+    }
+    s.reset()
   }
   @MainActor func testRegionReview() async throws {
     let s = Store()
@@ -196,7 +215,7 @@ final class FlowTests: XCTestCase {
     let src = dir.appendingPathComponent("a.txt")
     try Data("稿纸".utf8).write(to: src)
     let before = Set(try Transfer.pending())
-    try Transfer.send(src, name: "b.txt", text: true)
+    XCTAssertEqual(try Transfer.send(src, name: "b.txt", text: true), Int64("稿纸".utf8.count))
     let folder = try XCTUnwrap(Set(try Transfer.pending()).subtracting(before).first)
     let (dst, text) = try Transfer.consume(folder, into: dir)
     XCTAssertTrue(text)
@@ -238,6 +257,10 @@ final class FlowTests: XCTestCase {
     for ext in Transfer.documents { XCTAssertEqual(try Transfer.check("文件." + ext), 128 << 20) }
   }
   @MainActor func testPrivacy() throws {
+    XCTAssertEqual(Route.importKey.rawValue, "导入钥匙或交接包")
+    let heading = try XCTUnwrap(UIFont(name: Font.headingName, size: 20))
+    let glyphs = CTFontCopyCharacterSet(heading) as CharacterSet
+    XCTAssertTrue("素稿已核对记录设置将替换处".unicodeScalars.allSatisfy(glyphs.contains))
     let now = Date()
     let p = Clipboard.options(now)
     XCTAssertEqual(p[.localOnly] as? Bool, true)

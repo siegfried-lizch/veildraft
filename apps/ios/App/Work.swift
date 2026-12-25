@@ -15,9 +15,17 @@ extension Color {
 }
 extension Font {
   static var heading: Font {
-    UIFont(name: "STSongti-SC-Bold", size: 20) != nil
-      ? .custom("STSongti-SC-Bold", size: 20, relativeTo: .headline)
-      : .system(.title3, design: .serif, weight: .bold)
+    .custom(headingName, size: 20, relativeTo: .headline)
+  }
+  static let headingName =
+    [
+      "STSongti-SC-Bold", "SongtiSC-Bold", "STSongti-SC-Regular",
+      "SongtiSC-Regular", "VeilDraftSerif-Regular", "HiraMinProN-W6",
+    ].first {
+      UIFont(name: $0, size: 20) != nil
+    } ?? "HiraMinProN-W3"
+  static var sectionTitle: Font {
+    .custom(headingName, size: 17, relativeTo: .headline)
   }
 }
 struct Seal: View {
@@ -157,8 +165,11 @@ struct Work: View {
       let info = error.info
       VStack(spacing: 16) {
         Text(info.str("title")).font(.heading)
-        if info.str("message") != info.str("title") { Text(info.str("message")) }
-        if info.str("code") == "ERR_EMBEDDED_OLE_BLOCKED" { Text("文档含内嵌附件，请先用电脑版剥离后再导入手机。") }
+        if info.str("code") == "ERR_EMBEDDED_OLE_BLOCKED" {
+          Text("文档含内嵌附件，请先用电脑版剥离后再导入手机。")
+        } else if info.str("message") != info.str("title") {
+          Text(info.str("message"))
+        }
         if info.str("code") == "ERR_REVIEW_CANDIDATES" { Text("复查发现新敏感词，请返回重新识别并核对。") }
         Button(error.action.rawValue) { s.resolve(error) }.mainAction()
       }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -184,11 +195,12 @@ struct Work: View {
         }
         if !s.hint.isEmpty {
           HStack {
-            Text(s.hint)
+            Text(s.hint).frame(maxWidth: .infinity, alignment: .leading)
             if s.needsReview && s.page == .mask { Button("重新识别") { s.inspect(force: true) } }
             if s.large { Button("改用模型重扫") { s.inspect(force: true, allow: true) } }
             Button("关闭") { s.hint = "" }
-          }.warning()
+          }.font(.footnote).foregroundStyle(Color.ochre).padding(.horizontal, 16)
+            .background(Color.sand, ignoresSafeAreaEdges: [])
         }
         Group {
           switch s.page {
@@ -295,7 +307,7 @@ struct Work: View {
       if !typing {
         HStack {
           Button("选文件") { s.pick(true) }
-          Button("导钥匙/包") { s.pick(false) }
+          Button(Route.importKey.rawValue) { s.pick(false) }
         }.buttonStyle(PaperButton())
         Button {
           s.panel = .limits

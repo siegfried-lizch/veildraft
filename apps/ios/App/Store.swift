@@ -69,6 +69,7 @@ enum Panel: String, Identifiable {
   }
   func run(
     _ title: String = "正在处理…", long: Bool = false, replay: Bool = true,
+    retryAction: (() -> Void)? = nil,
     _ work: @escaping (String) throws -> Object, then: @escaping (Object) -> Void
   ) {
     guard busy.isEmpty else { return }
@@ -105,7 +106,9 @@ enum Panel: String, Identifiable {
           let problem =
             (e as? Problem) ?? Problem((e as? Transfer.Failure)?.errorDescription ?? "无法安全处理文件")
           if problem.action == .retry && replay {
-            self.retry = { [weak store = self] in store?.run(title, long: long, work, then: then) }
+            self.retry = retryAction ?? { [weak store = self] in
+              store?.run(title, long: long, work, then: then)
+            }
           }
           self.failure(problem)
         }
@@ -390,6 +393,7 @@ enum Panel: String, Identifiable {
     ]
     run(
       restoring ? "正在还原…" : "正在复查…", long: !restoring,
+      retryAction: { [weak self] in self?.export() },
       { id in
         if restoring { return try Bus.call("quick_save_restored", save) }
         let policies = m.list("files").map { f -> Object in
@@ -443,7 +447,6 @@ enum Panel: String, Identifiable {
         return
       }
       self.result = r
-      if !allow.isEmpty { self.result["publicReleased"] = true }
       self.page = .done
       self.hint = ""
       self.clean("Inbox")

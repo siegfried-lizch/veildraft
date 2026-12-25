@@ -18,6 +18,13 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+fun fileSize(bytes: Long): String =
+    when {
+        bytes >= 1_048_576 -> String.format(java.util.Locale.ROOT, "%.1f MB", bytes / 1_048_576.0)
+        bytes > 0 -> "${(bytes - 1) / 1024 + 1} KB"
+        else -> "0 KB"
+    }
+
 fun Obj.date(k: String) =
     Instant.ofEpochSecond(optLong(k, 0))
         .atZone(ZoneId.systemDefault())
@@ -45,7 +52,7 @@ fun Matches(d: Desk, pick: (String) -> Unit) = Stack {
         Note(it.date("createdAt") + " · " + it.s("basisLabel"))
     }
     Act("换记录") { d.history(true) }
-    Act("导钥匙/包") { pick("key") }
+    Act(IMPORT_ACTION) { pick("key") }
     Act("按原文脱敏") { d.rescan(true) }
 }
 
@@ -67,27 +74,30 @@ fun Restore(d: Desk) {
             "ScaledAmountInferred" to "改动后推算的金额",
         )
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title(d.preview.o("matchedTarget").title())
-        Title(
-            "精准还原 " +
-                report.n("totalExactCount") +
-                " 处 · 自动修正变体 " +
-                report.n("totalVariantCount") +
-                " 处 · 需核对 " +
-                suspect.size +
-                " 处"
-        )
-        Note(
-            when {
-                suspect.isEmpty() -> "代号已全部还原"
-                count == 0 -> "${suspect.size} 处需人工核对，软件不改动"
-                d.confirmed.isEmpty() -> "$count 处可勾选确认，其余保持原样"
-                else -> "已确认 ${d.confirmed.size} 处，另 ${suspect.size-d.confirmed.size} 处保持原样"
-            },
-            if (suspect.isEmpty()) Pine else Ochre,
-        )
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Title(d.preview.o("matchedTarget").title())
+            Title(
+                "精准还原 " +
+                    report.n("totalExactCount") +
+                    " 处 · 自动修正变体 " +
+                    report.n("totalVariantCount") +
+                    " 处 · 需核对 " +
+                    suspect.size +
+                    " 处"
+            )
+            Note(
+                when {
+                    suspect.isEmpty() -> "代号已全部还原"
+                    count == 0 -> "${suspect.size} 处需人工核对，软件不改动"
+                    d.confirmed.isEmpty() -> "$count 处可勾选确认，其余保持原样"
+                    else -> "已确认 ${d.confirmed.size} 处，另 ${suspect.size-d.confirmed.size} 处保持原样"
+                },
+                if (suspect.isEmpty()) Pine else Ochre,
+            )
+        }
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth().background(Sheet).padding(12.dp),
+            Modifier.weight(1f).fillMaxWidth().background(Sheet),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (suspect.isNotEmpty()) item { Title("疑似未还原需核对", Ochre) }
@@ -129,7 +139,7 @@ fun Restore(d: Desk) {
             if (exact)
                 items(report.list("exactItems")) { Body(it.s("tag") + " → " + it.s("restoredTo")) }
         }
-        Act("确认还原", Modifier.fillMaxWidth(), true) { d.export() }
+        Act("确认还原", Modifier.padding(horizontal = 16.dp).fillMaxWidth(), true) { d.export() }
     }
 }
 
@@ -182,7 +192,7 @@ fun Done(d: Desk) {
                 Stack {
                     val f = File(d.output.s("outputPath"))
                     Title(f.name)
-                    Note("${f.length()} 字节")
+                    Note(fileSize(f.length()))
                     if (!restore) {
                         Body("已替换 " + d.output.n("replacementCount") + " 处")
                         Act("导出还原钥匙") {
@@ -245,7 +255,7 @@ fun Done(d: Desk) {
                         .onSuccess { toast(ctx, if (restore) "已复制原文" else "已复制，可直接粘贴给 AI") }
                         .onFailure { toast(ctx, "无法访问系统剪贴板") }
             }
-            Act(if (restore) "返回工作台" else "再脱敏一段", Modifier.fillMaxWidth()) { d.home() }
+            Act(if (restore) "返回工作台" else if (d.isFile) "再处理一份" else "再脱敏一段", Modifier.fillMaxWidth()) { d.home() }
         }
     }
 }
@@ -301,21 +311,23 @@ fun Records(d: Desk, pick: (String) -> Unit) {
         Modifier.fillMaxSize().padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row {
-            Act("极速记录", Modifier.weight(1f), on = !project) { d.projectTab = false }
-            Act("导入的项目", Modifier.weight(1f), on = project) { d.projectTab = true }
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row {
+                Act("极速记录", Modifier.weight(1f), on = !project) { d.projectTab = false }
+                Act("导入的项目", Modifier.weight(1f), on = project) { d.projectTab = true }
+            }
+            if (project) Note("仅用于还原电脑外发的改稿，不修改电脑项目")
+            Strip {
+                Act(if (project) "导入项目包" else "导入钥匙") { pick("key") }
+                if (!project && list.isNotEmpty()) Act("全部清空", danger = true) { d.sheet = "全部清空" }
+            }
+            if (list.isEmpty()) {
+                Title(if (project) "还没有导入电脑项目包" else "还没有最近处理记录")
+                Note(if (project) "可导入电脑项目包，只读还原改稿。" else "脱敏后默认加密保存 7 天，方便还原改稿。")
+                Act("返回工作台") { d.page = Page.Home }
+            }
         }
-        if (project) Note("仅用于还原电脑外发的改稿，不修改电脑项目")
-        Strip {
-            Act(if (project) "导入项目包" else "导入钥匙") { pick("key") }
-            if (!project && list.isNotEmpty()) Act("全部清空", danger = true) { d.sheet = "全部清空" }
-        }
-        if (list.isEmpty()) {
-            Title(if (project) "还没有导入电脑项目包" else "还没有最近处理记录")
-            Note(if (project) "可导入电脑项目包，只读还原改稿。" else "脱敏后默认加密保存 7 天，方便还原改稿。")
-            Act("返回工作台") { d.page = Page.Home }
-        }
-        LazyColumn {
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp)) {
             items(list) { r ->
                 val id = r.s(if (project) "projectId" else "batchId")
                 var open by remember(id) { mutableStateOf(id == d.highlight) }

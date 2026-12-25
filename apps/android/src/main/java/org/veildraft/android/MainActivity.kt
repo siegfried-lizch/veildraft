@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -249,10 +250,10 @@ fun Act(
     label: String,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
-    on: Boolean = false,
+    on: Boolean? = null,
     enabled: Boolean = true,
     danger: Boolean = false,
-    accented: Boolean = false,
+    reviewChoice: Boolean = false,
     click: () -> Unit,
 ) {
     val events = remember { MutableInteractionSource() }
@@ -260,10 +261,15 @@ fun Act(
     val color =
         when {
             !enabled -> Rule
+            danger && pressed -> Color(0xFF511222)
             danger -> Danger
             primary && pressed -> Color(0xFF921F19)
             primary -> Seal
-            on -> Ink
+            reviewChoice && pressed -> if (on == true) Color(0xFFE8C4B3) else Wash
+            reviewChoice -> if (on == true) Wash else Sheet
+            on == true && pressed -> Soft
+            on == true -> Ink
+            pressed -> Wash
             else -> Sheet
         }
     Box(
@@ -273,9 +279,23 @@ fun Act(
             .background(color)
             .border(
                 1.dp,
-                if (primary || on || danger) color else if (accented) Color(0xFFE8C4B3) else Strong,
+                when {
+                    reviewChoice -> if (on == true) Color(0xFFE8C4B3) else Strong
+                    primary || on == true || danger -> color
+                    else -> Strong
+                },
                 shape,
             )
+            .semantics {
+                if (on != null) {
+                    selected = on
+                    stateDescription = when {
+                        reviewChoice -> if (on) "当前替换" else "当前保留"
+                        on -> "已选中"
+                        else -> "未选中"
+                    }
+                }
+            }
             .clickable(
                 interactionSource = events,
                 indication = null,
@@ -288,7 +308,12 @@ fun Act(
     ) {
         Text(
             label,
-            color = if (accented) Seal else if (color == Sheet || !enabled) Soft else Sheet,
+            color = when {
+                !enabled -> Soft
+                reviewChoice -> if (on == true) Seal else Ink
+                primary || danger || on == true -> Sheet
+                else -> Ink
+            },
             fontSize =
                 ((if (primary) 15 else 13) * minOf(1f, 1.35f / LocalDensity.current.fontScale)).sp,
             fontWeight = FontWeight.SemiBold,
@@ -392,8 +417,7 @@ fun App(d: Desk, pick: (String) -> Unit) {
                 }
         }
         Line()
-        val stackPage = d.page in setOf(Page.Pick, Page.Match, Page.Import, Page.Settings, Page.Done)
-        Box(Modifier.weight(1f).padding(horizontal = if (stackPage) 0.dp else 16.dp)) {
+        Box(Modifier.weight(1f).padding(horizontal = if (d.page == Page.Home) 16.dp else 0.dp)) {
             key(d.page) {
                 when (d.page) {
                     Page.Home -> Home(d, pick, ime)
@@ -503,7 +527,7 @@ fun App(d: Desk, pick: (String) -> Unit) {
                         "重试" -> if (!d.ready) d.start {} else d.again()
                         "返回首页" -> d.home()
                         "重新识别" -> if (d.source.has("kind")) d.rescan() else d.home()
-                        "导入钥匙" -> pick("key")
+                        IMPORT_ACTION -> pick("key")
                         "改用纯规则" ->
                             d.pref("recognitionMode", "ruleOnly") {
                                 if (d.source.has("kind")) d.rescan()
@@ -612,7 +636,7 @@ fun Home(d: Desk, pick: (String) -> Unit, ime: Boolean) {
         if (!ime) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Act("选文件", Modifier.weight(1f)) { pick("doc") }
-                Act("导钥匙/包", Modifier.weight(1f)) { pick("key") }
+                Act(IMPORT_ACTION, Modifier.weight(1.35f)) { pick("key") }
             }
             Column(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { d.sheet = "使用边界" },

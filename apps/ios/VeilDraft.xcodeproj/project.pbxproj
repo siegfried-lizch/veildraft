@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FED10D970F84468C9801B301 /* Typography in Resources */ = {isa = PBXBuildFile; fileRef = FFD66DC2D54B45E19049A751 /* Typography */; };
+		FED10D970F84468C9801B300 /* Typography in Resources */ = {isa = PBXBuildFile; fileRef = FFD66DC2D54B45E19049A751 /* Typography */; };
 		06D817A5086565DDF62F6FD1 /* base-int8 in Resources */ = {isa = PBXBuildFile; fileRef = 0F54F08210C5EA2D4FB27446 /* base-int8 */; };
 		0D8500542AB3A2145CD4D37A /* Transfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8A6005EE67DB758149DF49 /* Transfer.swift */; };
 		0E2D594CCE94D2901D89BE9E /* Routes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 456B98369D6F083EE3A532AC /* Routes.swift */; };
@@ -75,6 +77,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FFD66DC2D54B45E19049A751 /* Typography */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Typography; sourceTree = "<group>"; };
 		0F54F08210C5EA2D4FB27446 /* base-int8 */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; name = "base-int8"; path = "../../target/ner/base-int8"; sourceTree = "<group>"; };
 		217D6D7D7D923F3B961C96D5 /* W01.docx */ = {isa = PBXFileReference; includeInIndex = 1; name = W01.docx; path = "../../fixtures/office-corpus/W01.docx"; sourceTree = "<group>"; };
 		2220ADF714444D4AE115D25F /* synthetic.pptx */ = {isa = PBXFileReference; includeInIndex = 1; name = synthetic.pptx; path = ../../fixtures/ooxml/synthetic.pptx; sourceTree = "<group>"; };
@@ -173,6 +176,7 @@
 				FC4E1603845D3DAD6D0EA9C9 /* FlowTests.swift */,
 				EE8A6005EE67DB758149DF49 /* Transfer.swift */,
 				F06800FB76786D52B4F12066 /* DeviceSecret.swift */,
+				FFD66DC2D54B45E19049A751 /* Typography */,
 				AEFADEA2E619AA5A9542D001 /* Assets.xcassets */,
 				0F54F08210C5EA2D4FB27446 /* base-int8 */,
 				53A970CADCDE5E3B916F7E46 /* THIRD_PARTY_NOTICES */,
@@ -339,6 +343,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FED10D970F84468C9801B300 /* Typography in Resources */,
 				1CA965516670A24B6BE4BCD7 /* Assets.xcassets in Resources */,
 				06D817A5086565DDF62F6FD1 /* base-int8 in Resources */,
 				7B9AD2F7986AE670176D5165 /* THIRD_PARTY_NOTICES in Resources */,
@@ -350,6 +355,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FED10D970F84468C9801B301 /* Typography in Resources */,
 				3A7B882A33E2D1DE63074788 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -83,9 +83,11 @@ impl Scan {
         if tags.iter().any(|t| !self.offered.contains(t)) {
             return Err(CoreError::Invalid.into());
         }
-        let words = public_words(self.plan.project(), tags)?;
-        self.releases.extend(words);
-        Ok(self.releases.clone())
+        // Keep only tags across attempts. Resolve and validate the full set against
+        // the current plan before recording any new decision.
+        let words = public_words(self.plan.project(), self.releases.iter().chain(tags))?;
+        self.releases.extend(tags.iter().cloned());
+        Ok(words)
     }
     fn change(&mut self, r: PlanRequest) -> CmdResult<Value> {
         self.check_version(Some(r.plan_version))?;
@@ -271,7 +273,7 @@ impl Scan {
             hits.retain(|h| h.candidate.is_none());
             self.offered.extend(
                 hits.iter()
-                    .filter(|h| h.entity.is_some())
+                    .filter(|h| releasable(self.plan.project(), h))
                     .map(|h| h.tag.clone()),
             );
             return leak_error(self.plan.project(), self, &hits);

@@ -752,6 +752,146 @@ fn release_only_after_residue_offer() {
     assert_eq!(t.call(cmd, query)["ok"], false);
 }
 
+fn residue_case(t: &Test, extra: &str) -> Value {
+    let path = t.cache.join("inbox/dirty.docx");
+    let hidden = format!("<x secret='苏州市星屿零号置业发展有限公司' second='{extra}'/>");
+    fs::write(
+        &path,
+        with_parts("W01.docx", &[("custom/extra.xml", hidden.as_bytes())]),
+    )
+    .unwrap();
+    let scan = t.inspect(file(&path), "Mask");
+    export_args(&scan["mask"])
+}
+
+fn offered(t: &Test, args: &Value) -> Vec<String> {
+    let err = t.call("quick_export_masked", args.clone());
+    assert_eq!(err["error"]["code"], "ERR_RESIDUE_DETECTED");
+    let progress = t.ok("task_poll_progress", json!({"taskId":args["taskId"]}));
+    for reply in [err, progress] {
+        assert!(!reply.to_string().contains("星屿"));
+    }
+    let review = t.ok("quick_get_export_review", json!({
+        "quickSessionId":args["quickSessionId"],"taskId":args["taskId"],"planVersion":args["planVersion"]
+    }));
+    review["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["allowKey"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn mobile_release_in_stages() {
+    let t = Test::new();
+    let mut args = residue_case(&t, "星屿置业");
+    let keys = offered(&t, &args);
+    assert_eq!(keys.len(), 2);
+    args["confirmedPublicResidueAllow"] = json!([keys[0], "[金额1]"]);
+    assert_eq!(
+        t.call("quick_export_masked", args.clone())["error"]["code"],
+        "ERR_INVALID_INPUT"
+    );
+    args["confirmedPublicResidueAllow"] = json!([]);
+    assert_eq!(offered(&t, &args), keys);
+    args["confirmedPublicResidueAllow"] = json!([keys[0]]);
+    args["taskId"] = json!("second");
+    assert_eq!(offered(&t, &args), keys[1..]);
+    args["confirmedPublicResidueAllow"] = json!([keys[1]]);
+    args["taskId"] = json!("third");
+    let result = t.ok("quick_export_masked", args.clone());
+    assert_eq!(result["publicReleased"], true);
+    assert_eq!(t.call("quick_export_masked", args)["ok"], false);
+}
+
+#[test]
+fn mobile_release_rejects_blocked_tag() {
+    let (t, _) = Test::keyed();
+    let word = "合成演练";
+    t.ok("rules_quick_upsert", json!({"term":word,"action":"Block"}));
+    let path = t.cache.join("inbox/blocked.docx");
+    fs::write(
+        &path,
+        with_parts(
+            "W01.docx",
+            &[("custom/extra.xml", "<x secret='合成演练'/>".as_bytes())],
+        ),
+    )
+    .unwrap();
+    let scan = t.inspect(file(&path), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    let err = t.call("quick_export_masked", args.clone());
+    assert_eq!(err["error"]["code"], "ERR_RESIDUE_DETECTED");
+    assert!(!err.to_string().contains(word));
+    let review = t.ok("quick_get_export_review", json!({
+        "quickSessionId":args["quickSessionId"],"taskId":args["taskId"],"planVersion":args["planVersion"]
+    }));
+    let hit = &review["hits"][0];
+    assert_eq!(hit["fromBlocklist"], true);
+    assert!(hit["allowKey"].is_null());
+    args["confirmedPublicResidueAllow"] = json!([hit["matchedTag"]]);
+    assert_eq!(
+        t.call("quick_export_masked", args)["error"]["code"],
+        "ERR_INVALID_INPUT"
+    );
+}
+
+#[test]
+fn mobile_release_expires_on_change() {
+    for change in ["edit", "options", "cleanup", "rescan"] {
+        let t = Test::new();
+        let mut args = residue_case(&t, "星屿置业");
+        let keys = offered(&t, &args);
+        args["confirmedPublicResidueAllow"] = json!([keys[0]]);
+        assert_eq!(offered(&t, &args), keys[1..]);
+        match change {
+            "edit" => {
+                let plan = t.ok(
+                    "mask_plan_update",
+                    json!({
+                        "scanSessionId":args["quickSessionId"],"planVersion":args["planVersion"],
+                        "action":"toggle","original":"星屿置业","selected":true
+                    }),
+                );
+                args["planVersion"] = plan["planVersion"].clone();
+            }
+            "options" => args["ratioMode"] = json!("Mask"),
+            "cleanup" => {
+                t.ok("mobile_cleanup_temp", json!({"scope":"All"}));
+            }
+            _ => args = residue_case(&t, "星屿置业"),
+        }
+        args["confirmedPublicResidueAllow"] = json!([keys[1]]);
+        assert_eq!(t.call("quick_export_masked", args.clone())["ok"], false);
+        args["confirmedPublicResidueAllow"] = json!([]);
+        assert_eq!(offered(&t, &args), keys, "{change}");
+    }
+}
+
+#[test]
+fn mobile_release_retry_after_io_failure() {
+    let t = Test::new();
+    let mut args = residue_case(&t, "");
+    args["confirmedPublicResidueAllow"] = json!(offered(&t, &args));
+    // Break the destination after dispatch validation, at the actual write stage.
+    let mut write = args.clone();
+    write["outputDir"] = json!(t.cache.join("outbox/missing"));
+    let err = quick::export(
+        &t.bus.session.get().unwrap().app,
+        serde_json::from_value(write).unwrap(),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, Code::IoFailed);
+    assert_eq!(t.call("quick_export_masked", args.clone())["ok"], false);
+    args["taskId"] = json!("retry");
+    args["confirmedPublicResidueAllow"] = json!([]);
+    let result = t.ok("quick_export_masked", args);
+    assert_eq!(result["publicReleased"], true);
+}
+
 #[test]
 fn region_conflict_is_never_releasable() {
     let t = Test::new();

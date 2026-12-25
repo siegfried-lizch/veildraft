@@ -79,13 +79,11 @@ extension Store {
 struct MaskView: View {
   @EnvironmentObject var s: Store
   @Binding var abandon: Bool
-  @Environment(\.accessibilityReduceMotion) var reduce
   @State var collapsed: Set<Int> = [6, 7]
   @State var search = ""
   @State var searching = false
   @State var conflicts = [Term]()
   @State var requested = [Term]()
-  @State var pulse = ""
   var rows: [Term] { Term.rows(s.mask, s.kept) }
   func toggle(_ terms: [Term], _ on: Bool) {
     let items = terms.filter { !$0.raw.yes("mandatory") && ($0.on != on || $0.pending) }
@@ -116,7 +114,7 @@ struct MaskView: View {
         Image(systemName: "chevron.left")
       }.accessibilityLabel("返回")
       Text("将替换 \(words) 处敏感词" + (n > 0 ? " · \(n) 处数据" : "")).font(
-        .system(.headline, design: .serif)
+        .sectionTitle
       ).minimumScaleFactor(0.75)
       Spacer()
       Button {
@@ -136,7 +134,12 @@ struct MaskView: View {
     let pending = all.filter { $0.pending }
     let items = Dictionary(
       grouping: all.filter { search.isEmpty || $0.id.contains(search) || $0.tag.contains(search) },
-      by: { $0.group })
+      by: { $0.pending ? -1 : $0.group })
+    let blocked = s.requiresStrip && !s.stripOle
+    let action =
+      !pending.isEmpty
+      ? "还有 \(pending.count) 个简称待确认"
+      : blocked ? "请先处理文档风险" : s.path == nil ? "一键脱敏" : "一键导出"
     VStack(spacing: 4) {
       header(all).padding(.horizontal, 16)
       Line().padding(.horizontal, 16)
@@ -144,64 +147,54 @@ struct MaskView: View {
         TextField("搜索原文或代号", text: $search).padding(8).background(Color.sheet).padding(
           .horizontal, 16)
       }
-      ScrollViewReader { proxy in
-        if let first = pending.first {
-          HStack {
-            Text("“\(first.id)”等 \(pending.count) 个短简称待确认")
-            Button("定位") {
-              search = ""
-              collapsed.remove(first.group)
-              DispatchQueue.main.async {
-                withAnimation(reduce ? nil : .easeOut(duration: 0.16)) {
-                  proxy.scrollTo(first.id, anchor: .center)
+      ScrollView {
+        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+          if let waiting = items[-1] { section(-1, waiting) }
+          ForEach(groups.indices, id: \.self) { i in
+            if let list = items[i] { section(i, list) }
+          }
+          if items.isEmpty { Text("未找到词条，可手动补词").padding().note() }
+          if numeric.contains(where: { s.summary.num($0 + "Count") > 0 }) {
+            Section {
+              ForEach(numeric, id: \.self) { k in
+                Button {
+                  s.panel = .numbers
+                } label: {
+                  HStack {
+                    Text(labels[k]!)
+                    Text("\(s.summary.num(k+"Count")) 处").note()
+                    Spacer()
+                    Text(modeNames[s.mode[k]!]!).foregroundStyle(
+                      s.mode[k] == "Pass" ? Color.mute : .seal)
+                    Image(systemName: "chevron.right").font(.caption)
+                  }.padding(.horizontal, 8).frame(minHeight: 48).contentShape(Rectangle())
                 }
-                if !reduce {
-                  pulse = first.id
-                  DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { pulse = "" }
-                }
+                Dot()
               }
+            } header: {
+              HStack {
+                Text("数值").font(.sectionTitle)
+                Spacer()
+                Text("点开逐类设置").note()
+              }.frame(minHeight: 44).background(Color.paper)
+              Line()
             }
-            Button("全替换") { toggle(pending, true) }
-            Button("全保留") { toggle(pending, false) }
-          }.warning().padding(.horizontal, 16)
-        }
-        ScrollView {
-          LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-            ForEach(groups.indices, id: \.self) { i in
-              if let list = items[i] { section(i, list) }
-            }
-            if items.isEmpty { Text("未找到词条，可手动补词").padding().note() }
           }
-          .background(Color.sheet).padding(.horizontal, 16)
-        }.onChange(of: s.reviewTask) { _ in
-          search = ""
-          collapsed.remove(0)
-          if let first = rows.first(where: { $0.group == 0 }) {
-            DispatchQueue.main.async { proxy.scrollTo(first.id, anchor: .top) }
-          }
-        }
+        }.background(Color.sheet).padding(.horizontal, 16)
       }
-      if !s.risks.isEmpty { Button("文档风险处理") { s.panel = .risk }.warning() }
-      if numeric.contains(where: { s.summary.num($0 + "Count") > 0 }) {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack {
-            ForEach(numeric, id: \.self) { k in
-              Button {
-                s.panel = .numbers
-              } label: {
-                Text("\(labels[k]!) \(s.summary.num(k+"Count")) · \(modeNames[s.mode[k]!]!) ﹀")
-                  .font(.footnote).padding(6).border(s.mode[k] == "Pass" ? Color.ink : .seal)
-              }
-            }
-          }.padding(.horizontal, 16)
-        }
+      // A new review replaces the scroll view even when the busy page was shown in between.
+      .id(s.reviewTask)
+      .onChange(of: s.reviewTask) { _ in
+        search = ""
+        searching = false
+        collapsed.remove(0)
+      }
+      if !s.risks.isEmpty {
+        Button("文档风险处理") { s.panel = .risk }.warning()
       }
       Line().padding(.horizontal, 16)
-      if !pending.isEmpty { Text("请先确认短简称").warning() }
-      if s.requiresStrip && !s.stripOle { Text("请先处理文档风险").warning() }
-      Button(s.path == nil ? "一键脱敏" : "一键导出") { s.export() }.mainAction().padding(.horizontal, 16)
-        .disabled(!pending.isEmpty || (s.requiresStrip && !s.stripOle))
-        .padding(.bottom, 4)
+      Button(action) { s.export() }.mainAction().padding(.horizontal, 16)
+        .disabled(!pending.isEmpty || blocked).padding(.bottom, 4)
     }.alert(
       "同时替换含地名的公共机构？",
       isPresented: Binding(get: { !conflicts.isEmpty }, set: { if !$0 { conflicts = [] } }),
@@ -215,55 +208,69 @@ struct MaskView: View {
           + requested.map { $0.id }.joined(separator: "、") + "，不一起替换会被残留检查拦下。")
     }
   }
+  func choice(_ term: Term, _ replace: Bool) -> some View {
+    let name = replace ? "替换" : "保留"
+    let active = !term.pending && replace
+    let locked = term.raw.yes("mandatory")
+    return Button {
+      toggle([term], term.pending ? replace : !term.on)
+    } label: {
+      Text(name).font(.subheadline.weight(.semibold)).frame(minWidth: 54, minHeight: 46)
+        .foregroundStyle(active ? Color.seal : Color.ink)
+        .background(active ? Color.wash : Color.sheet)
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(active ? Color.sealLine : Color.line))
+    }.disabled(locked)
+      .accessibilityLabel(term.id + "，" + (term.pending ? name : "当前" + name))
+      .accessibilityHint(locked ? "必须替换" : term.pending ? "" : "轻点切换")
+  }
   func section(_ i: Int, _ list: [Term]) -> some View {
     let closed = collapsed.contains(i) && search.isEmpty
     let on = list.contains { !$0.on && !$0.raw.yes("mandatory") }
     return Section {
       if !closed {
         ForEach(list) { t in
-          VStack(spacing: 0) {
-            HStack {
-              Button {
-                toggle([t], !t.on)
-              } label: {
-                Image(systemName: t.on ? "checkmark.square" : "square")
-              }.disabled(t.raw.yes("mandatory")).accessibilityLabel(t.on ? "取消替换" : "替换")
-              Button {
-                s.context(t.raw)
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(t.id + " ×\(t.count)").fontWeight(.semibold)
-                    .foregroundStyle(t.on ? Color.ink : .mute)
-                  Text(t.tag).font(.footnote.monospaced()).foregroundStyle(
-                    t.on ? Color.seal : .mute)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-              }
-              if t.raw.yes("mandatory") { Text("必替").note() }
-              if let badge = badges[t.raw.str("reviewBadge")] { Text(badge).note() }
-            }.frame(minHeight: 52)
-            if t.pending {
-              HStack {
-                Text("待确认")
-                Button("确认替换") { toggle([t], true) }
-                Button("不替换") { toggle([t], false) }
-              }.font(.footnote)
+          HStack(spacing: 6) {
+            Button {
+              s.context(t.raw)
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(t.id).fontWeight(.semibold).foregroundStyle(
+                  t.on || t.pending ? Color.ink : .mute)
+                Text((t.pending ? "两字简称，请确认" : t.tag) + " · \(t.count) 处")
+                  .font(.footnote.monospaced())
+                  .foregroundStyle(t.pending ? Color.ochre : t.on ? .seal : .mute)
+                if !t.pending, let badge = badges[t.raw.str("reviewBadge")] { Text(badge).note() }
+              }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(
+                Rectangle())
             }
-            Dot()
-          }.background(t.pending ? Color.sand : .sheet).border(t.id == pulse ? Color.seal : .clear)
-            .id(t.id)
+            if t.raw.yes("mandatory") { Text("必替").note() }
+            if t.pending {
+              choice(t, true)
+              choice(t, false)
+            } else {
+              choice(t, t.on)
+            }
+          }.padding(.horizontal, 8).padding(.vertical, 6)
+            .background(t.pending ? Color.sand : .sheet)
+          Dot()
         }
       }
     } header: {
       VStack(spacing: 0) {
         HStack(spacing: 4) {
-          Text(groups[i] + "（\(list.count)）").font(.system(.headline, design: .serif))
+          Text((i < 0 ? "待确认简称" : groups[i]) + "（\(list.count)）").font(.sectionTitle)
           if i >= 5 { Text(i == 7 ? "默认不替换" : "默认保留").note() }
           Spacer()
-          Button(on ? "全选" : "取消全选") { toggle(list, on) }.font(.footnote)
-          Button(closed ? "展开" : "收起") {
-            if closed { collapsed.remove(i) } else { collapsed.insert(i) }
-          }.font(.footnote)
-        }
+          if i < 0 {
+            Button("全替换") { toggle(list, true) }
+            Button("全保留") { toggle(list, false) }
+          } else {
+            Button(on ? "全选" : "取消全选") { toggle(list, on) }
+            Button(closed ? "展开" : "收起") {
+              if closed { collapsed.remove(i) } else { collapsed.insert(i) }
+            }
+          }
+        }.font(.footnote)
         Line()
       }.background(Color.paper)
     }
@@ -457,7 +464,7 @@ struct RestoreView: View {
   var body: some View {
     let r = s.restore.obj("report")
     VStack(alignment: .leading) {
-      Text(stats(r)).font(.system(.headline, design: .serif)).padding(.horizontal, 16)
+      Text(stats(r)).font(.sectionTitle).padding(.horizontal, 16)
       if r.num("totalSuspectCount") > s.selected.count {
         Text("尚有疑似项未确认，请核对后使用").warning().padding(.horizontal, 16)
       }

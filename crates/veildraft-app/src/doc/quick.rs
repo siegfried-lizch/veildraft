@@ -22,6 +22,7 @@ pub(super) struct QuickScan {
     text: bool,
     candidates: Vec<CandidateDto>,
     review: Option<Review>,
+    review_options: Option<[u8; 32]>,
     requires_strip: bool,
 }
 // Keep only the latest failed export in the existing in-memory scan. The
@@ -672,6 +673,7 @@ pub fn inspect(
                     text: text.is_some(),
                     candidates: dto.candidates,
                     review: None,
+                    review_options: None,
                     requires_strip: ole,
                 },
             );
@@ -726,7 +728,7 @@ pub fn context(state: &AppState, r: Context) -> CmdResult<Value> {
     Ok(data)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Manual {
     kind: KindDto,
     original: String,
@@ -783,6 +785,29 @@ pub fn export(
         .get_mut(&r.quick_session_id)
         .ok_or_else(|| CommandError::new(Code::Expired))?;
     s.review = None;
+    if state.mobile.is_some() {
+        // Decisions apply to one unchanged plan and masking policy, not to a
+        // task id or output directory (both can change on an I/O retry).
+        let options = Zeroizing::new(
+            serde_json::to_vec(&(
+                s.scan.plan.version(),
+                r.amount_mode,
+                r.ratio_mode,
+                r.quantity_mode,
+                &r.file_policies,
+                &r.excluded_originals,
+                &r.included_public_originals,
+                &r.included_region_originals,
+                &r.included_low_confidence_originals,
+                &r.extra_manual_terms,
+            ))
+            .map_err(|_| invalid())?,
+        );
+        let key = sha2_of(&options);
+        if s.review_options.replace(key) != Some(key) {
+            s.scan.reset_review();
+        }
+    }
     if s.requires_strip
         && !s.scan.files.iter().all(|file| {
             r.file_policies
@@ -809,8 +834,8 @@ pub fn export(
         .scan
         .allow(&r.confirmed_public_residue_allow, r.plan_version)?;
     if state.mobile.is_some() {
-        // A public exception is valid only for this explicit retry.
-        s.scan.reset_review();
+        // Consume the one-shot offers, retaining accepted words for subsequent rounds.
+        s.scan.offered.clear();
     }
     let mut prepared = prepare_with_defaults(&s.scan, &r.file_policies, state.mobile.is_some())?;
     let mut texts = vec![];
@@ -951,6 +976,9 @@ pub fn export(
     let mut fallback = None;
     let mut taken = BTreeSet::new();
     let mut response = json!({});
+    if state.mobile.is_some() && !opts.public.is_empty() {
+        response["publicReleased"] = json!(true);
+    }
     let mut root = None;
     if s.text {
         response["maskedText"] =
