@@ -36,7 +36,7 @@ const PATHS = {
   eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zm10-3a3 3 0 110 6 3 3 0 010-6z",
   eyeOff: "M3 3l18 18M10.6 6.1A10 10 0 0112 6c6.5 0 10 6 10 6a17 17 0 01-3.2 3.9M6.3 7.6C3.6 9.4 2 12 2 12s3.5 6 10 6c1.7 0 3.2-.4 4.5-1",
   wifiOff: "M3 3l18 18M8.5 16.5a5 5 0 017 0M5 12.5a10 10 0 014.2-2.4M12 20h.01M14.8 10.3A10 10 0 0119 12.5M1.5 8.5a15 15 0 015.3-3M10.5 5.1A15 15 0 0122.5 8.5",
-  key: "M15 7a4 4 0 11-3.9 4.9L4 19v-3h3v-3h3l1.1-1.1A4 4 0 0115 7z",
+  key: "M15.5 3.5a5 5 0 110 10 5 5 0 010-10zM12 12l-8.5 8.5M6 18l2.5 2.5M9 15l2 2",
   merge: "M7 4v6a4 4 0 004 4h6m0 0l-3-3m3 3l-3 3M7 20v-6",
   trash: "M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3",
   grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
@@ -59,22 +59,26 @@ const PATHS = {
 } as const;
 
 export type IconName = keyof typeof PATHS;
+/** 只由圆点组成的图标：线宽加粗，否则 16px 下几乎看不见。 */
+const DOTS: ReadonlySet<IconName> = new Set<IconName>(["more", "grip"]);
 
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={DOTS.has(name) ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d={PATHS[name]} />
     </svg>
   );
 }
 
 // ---------- 按钮 ----------
-type Variant = "primary" | "secondary" | "ghost" | "danger" | "quiet";
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "dangerOutline" | "quiet";
 const VARIANT: Record<Variant, string> = {
   primary: "bg-seal-700 text-white tracking-[0.06em] hover:bg-seal-800 active:bg-seal-900 disabled:bg-ink-200 disabled:text-ink-600 shadow-sm",
   secondary: "bg-white text-ink-800 border border-ink-300 hover:border-ink-600 hover:text-ink-900 active:bg-ink-100 disabled:text-ink-500 disabled:bg-ink-50 disabled:border-ink-200",
   ghost: "bg-transparent text-ink-700 hover:bg-ink-100 hover:text-ink-900 active:bg-ink-200 disabled:text-ink-500",
   danger: "bg-rose-700 text-white hover:bg-rose-800 active:bg-rose-900 disabled:bg-ink-200 disabled:text-ink-600",
+  // 弹窗里已有实心主按钮（如「返回摘要」「导出钥匙」）时，销毁类动作只描边，不并排两块红。
+  dangerOutline: "bg-white text-rose-700 border border-rose-300 hover:border-rose-700 hover:bg-rose-50 active:bg-rose-50 disabled:text-ink-500 disabled:bg-ink-50 disabled:border-ink-200",
   quiet: "bg-transparent text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700 disabled:text-ink-500 px-1!",
 };
 
@@ -264,7 +268,7 @@ export function Tabs<K extends string>({
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="flex flex-nowrap rounded-sm border border-ink-800 bg-white">
+    <div role="tablist" aria-label={label} className="flex w-fit flex-nowrap rounded-sm border border-ink-800 bg-white">
       {items.map((it, i) => {
         const active = it.key === value;
         return (
@@ -358,13 +362,13 @@ export function Dialog({
       }}
     >
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={`flex max-h-[calc(100vh-48px)] w-full ${width} flex-col overflow-hidden rounded-xl border border-ink-300 bg-white shadow-2xl ${bar}`}>
-        <div className="flex items-start justify-between gap-4 border-b border-ink-900 px-5 py-3">
+        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-ink-900 px-5 py-2">
           <h2 id={titleId} tabIndex={-1} className="font-serif text-[17px] font-bold leading-snug tracking-[0.02em] text-ink-900">
             {title}
           </h2>
           {dismissible && onClose && (
-            <button type="button" onClick={onClose} className="-mr-2 rounded-lg p-2 text-ink-500 hover:bg-ink-100" aria-label="关闭">
-              <Icon name="cross" />
+            <button type="button" onClick={onClose} className="-mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 hover:bg-ink-100 hover:text-ink-900" aria-label="关闭">
+              <Icon name="cross" className="h-4 w-4" />
             </button>
           )}
         </div>
@@ -425,7 +429,7 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 export function Progress({ label, current, total, onCancel, cancelLabel = "取消" }: { label: string; current?: number; total?: number; onCancel?: () => void; cancelLabel?: string }) {
   const pct = total ? Math.min(100, Math.round(((current ?? 0) / total) * 100)) : undefined;
   return (
-    <div role="status" aria-live="polite" className="rounded-lg border border-ink-300 bg-white px-3 py-2.5">
+    <div role="status" aria-live="polite" >
       <div className="flex items-center gap-2.5">
         <Spinner className="h-4 w-4 text-seal-700" />
         <p className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-800">{label}</p>
@@ -435,7 +439,7 @@ export function Progress({ label, current, total, onCancel, cancelLabel = "取�
           </Button>
         )}
       </div>
-      <div className="mt-2 h-[3px] overflow-hidden bg-seal-100">
+      <div className="mt-3 h-[3px] overflow-hidden bg-seal-100" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <div className={`h-full bg-seal-700 ${pct === undefined ? "w-1/3 animate-pulse" : ""}`} style={pct === undefined ? undefined : { width: `${Math.max(pct, 6)}%` }} />
       </div>
     </div>

@@ -81,6 +81,37 @@ await flow("引擎退回规则模式时，极速与项目均常驻人名漏识�
   assert(await js(warning), "项目模式缺少规则提醒");
 });
 
+for (const project of [false, true]) {
+  await flow(`${project ? "项目" : "极速"}取消识别后忽略晚到结果和错误`, async () => {
+    if (project) await unlockProject();
+    else await open("");
+    const cmd = project ? "doc_inspect_files" : "quick_inspect_input";
+    // 由测试控制响应时序，第二次取消后才放行第一次的结果。
+    await js(`(() => {
+      const api = window.__TAURI_INTERNALS__, invoke = api.invoke;
+      window.pending = [];
+      api.invoke = (name, args) => name !== "${cmd}" ? invoke(name, args)
+        : new Promise((resolve, reject) => pending.push((fail) => fail ? reject(new Error("late")) : invoke(name, args).then(resolve, reject)));
+    })()`);
+    for (let i = 0; i < 2; i++) {
+      await drop(["/Users/demo/Desktop/合成股权转让协议.docx"]);
+      await waitFor(text("取消识别"), "出现取消按钮");
+      await clickText("取消识别");
+      await waitFor(`!(${text("取消识别")})`, "取消立即退出进度", 1500);
+    }
+    await js("pending[0]()");
+    await sleep(100);
+    assert(!(await js(`!!document.querySelector('section[aria-label="脱敏摘要"]')`)), "第一次取消的结果覆盖了首页");
+    await drop(["/Users/demo/Desktop/合成估值表.xlsx"]);
+    await waitFor(text("取消识别"), "新任务运行中");
+    await js("pending[1](true)");
+    await sleep(100);
+    assert(await js(text("取消识别")), "晚到错误打断了新任务");
+    await js("pending[2]()");
+    await waitFor(`!!document.querySelector('section[aria-label="脱敏摘要"]')`, "新任务正常出结果");
+  });
+}
+
 await flow("极速脱敏：拖入 → 一键导出（零弹窗），每次勾选都落成计划编辑，导出只带 planVersion", async () => {
   await open("");
   await drop(["/Users/demo/Desktop/合成股权转让协议.docx", "/Users/demo/Desktop/合成估值表.xlsx"]);
@@ -105,7 +136,7 @@ await flow("极速脱敏：拖入 → 一键导出（零弹窗），每次勾选
   assert(req.planVersion === (await planVersion(req.quickSessionId)) && req.planVersion === 5, `导出应带最新计划版本：${req.planVersion}`);
   assert(!req.excludedOriginals.length && !req.includedPublicOriginals.length && req.includedLowConfidenceOriginals === undefined && req.extraManualTerms === undefined, "旧放行数组必须置空");
   assert(req.amountMode === "Mask", "极速模式金额默认必须是遮罩");
-  assert(await js(text("无遗留原文")), "缺少残留核对声明");
+  assert(await js(text("登记词已复查")), "缺少登记词复查提示");
 });
 
 await flow("Ctrl+Enter 触发一键导出", async () => {

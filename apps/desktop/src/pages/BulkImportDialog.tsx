@@ -5,6 +5,7 @@ import { api, toCommandError } from "../api/client.ts";
 import type { BulkImportPreviewResponse, BulkImportPreviewRowDto, BulkImportRowStatus, CommandError, EntityKind } from "../api/types.ts";
 import { useProject } from "../app/context.tsx";
 import { KIND_LABEL, VAULT_KINDS, baseName } from "../lib/logic.ts";
+import { keyHint } from "../lib/shell.ts";
 import { Button, Dialog, ErrorNotice, Spinner, Tabs, inputCls, useToast } from "../ui/kit.tsx";
 
 const STATUS: Record<BulkImportRowStatus, { label: string; cls: string }> = {
@@ -196,7 +197,7 @@ export function BulkImportDialog({ onClose }: { onClose: () => void }) {
           <Button onClick={onClose} disabled={!!busy}>
             取消
           </Button>
-          <Button variant="primary" busy={busy === "check"} disabled={!ready} onClick={() => void check()} title="Ctrl+Enter">
+          <Button variant="primary" busy={busy === "check"} disabled={!ready} onClick={() => void check()} title={keyHint("Ctrl+Enter")}>
             {busy === "check" ? "正在检查重复与冲突…" : "检查导入内容"}
           </Button>
         </>

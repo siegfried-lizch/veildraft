@@ -171,7 +171,7 @@ fun Done(d: Desk) {
                 Note(
                     if (restore) "精准还原 " + report.n("totalExactCount") + " 处 · 待核对 $remain 处"
                     else if (result.b("publicReleased")) "已放行公开信息，请核对后发送"
-                    else "已通过敏感原文残留检查",
+                    else "登记词已复查",
                     if (remain > 0 || result.b("publicReleased")) Ochre else Pine,
                 )
             }

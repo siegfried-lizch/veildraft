@@ -122,6 +122,12 @@ fn text_round_trip_matches_shared_commands() {
         assert_eq!(formatted["formattedText"], document::for_ai(msg, true));
         assert_eq!(masked["maskedTextForAi"], formatted["formattedText"]);
         assert_eq!(t.save(text(msg))["restoredText"], original);
+        let returned = text(formatted["formattedText"].as_str().unwrap());
+        let preview = t.inspect(returned.clone(), "Restore");
+        let restored = &preview["restore"]["restorePreview"];
+        assert_eq!(restored["report"]["totalSuspectCount"], 0);
+        assert_eq!(restored["restoredText"], original);
+        assert_eq!(t.save(returned)["restoredText"], original);
     }
 }
 

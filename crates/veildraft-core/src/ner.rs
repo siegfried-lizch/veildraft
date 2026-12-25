@@ -34,15 +34,54 @@ pub struct Hit {
 
 /// L0 规范化与原文偏移表。只有完整字形的起止位置可回切。
 pub fn normalize(input: &str) -> (String, Vec<Option<usize>>) {
-    let mut text = String::new();
-    let mut original = vec![None];
-    for (at, cluster) in input.grapheme_indices(true) {
-        original[text.len()] = Some(at);
-        text.extend(cluster.nfkc());
-        original.resize(text.len() + 1, None);
-    }
-    original[text.len()] = Some(input.len());
+    let mut original = Vec::with_capacity(input.len() + 1);
+    let text = fold(input, |start, _, at| {
+        original.resize(start, None);
+        original.push(Some(at.start));
+    });
+    original.resize(text.len(), None);
+    original.push(Some(input.len()));
     (text, original)
+}
+
+fn fold(input: &str, mut edge: impl FnMut(usize, &str, Range<usize>)) -> String {
+    let mut text = String::with_capacity(input.len());
+    for (at, cluster) in input.grapheme_indices(true) {
+        let start = text.len();
+        text.extend(cluster.nfkc());
+        edge(start, &text[start..], at..at + cluster.len());
+    }
+    text
+}
+
+// 识别仅查询命中端点。逐字等长时直接回切，其余只记录偏移变化和
+// 规范化后仍含多个字符的字形，避免为普通长段落的每个字节分配 Option。
+struct Projection {
+    text: String,
+    changes: Vec<(Range<usize>, usize)>,
+}
+impl Projection {
+    fn new(input: &str) -> Self {
+        let mut changes = vec![];
+        let text = fold(input, |start, folded, source| {
+            if folded.len() != source.len() || folded.chars().nth(1).is_some() {
+                changes.push((start..start + folded.len(), source.end));
+            }
+        });
+        Self { text, changes }
+    }
+    fn original(&self, pos: usize) -> Option<usize> {
+        if !self.text.is_char_boundary(pos) {
+            return None;
+        }
+        let i = self.changes.partition_point(|(r, _)| r.start < pos);
+        if i == 0 {
+            return Some(pos);
+        }
+        let (r, end) = &self.changes[i - 1];
+        // 展开字形内部的端点没有唯一的原文字节位置。
+        Some(end + pos.checked_sub(r.end)?)
+    }
 }
 
 fn pattern(expr: &str) -> Regex {
@@ -297,6 +336,9 @@ impl Dictionary {
         if self.entries.is_empty() {
             return vec![];
         }
+        if !text.contains(crate::model::ignored) {
+            return self.lookup(text);
+        }
         let compact = Compact::new(text);
         compact.project(self.lookup(&compact.text))
     }
@@ -348,14 +390,14 @@ pub(crate) static PLACEHOLDER: LazyLock<Regex> =
 
 fn project_ranges(
     mut hits: Vec<Hit>,
-    map: &[Option<usize>],
+    map: &Projection,
     input: &str,
     rules: &GlobalRules,
 ) -> Vec<Hit> {
     // 即使上层词条在白名单内，也不能把其内部区划重新提为独立候选。
     let mut protected = vec![];
     if hits.iter().any(|h| h.kind == "region") && !rules.allow.is_empty() {
-        protected.resize(map.len(), false);
+        protected.resize(map.text.len() + 1, false);
         for h in hits.iter().filter(|h| h.kind != "region") {
             protected[h.start..h.end].fill(true);
         }
@@ -365,7 +407,7 @@ fn project_ranges(
         {
             return false;
         }
-        let (Some(a), Some(b)) = (map[h.start], map[h.end]) else {
+        let (Some(a), Some(b)) = (map.original(h.start), map.original(h.end)) else {
             return false;
         };
         h.start = a;
@@ -382,7 +424,8 @@ fn analyze(
     detect: bool,
     column: Option<security::Column>,
 ) -> Detection {
-    let (text, map) = normalize(input);
+    let map = Projection::new(input);
+    let text = map.text.as_str();
     let mut candidates = vec![];
     let mut bindings = vec![];
     let mut weak_people = BTreeSet::new();
@@ -395,13 +438,13 @@ fn analyze(
                 candidates.push(Hit::new(start..start + value.len(), kind));
             }
         }
-        structured::scan(&text, &mut candidates);
-        address::scan(&text, &mut candidates);
-        let (public, orgs): (Vec<_>, Vec<_>) = names::organizations(&text)
+        structured::scan(text, &mut candidates);
+        address::scan(text, &mut candidates);
+        let (public, orgs): (Vec<_>, Vec<_>) = names::organizations(text)
             .into_iter()
             .partition(|h| h.kind == "public");
         // 公共机构的定义简称也默认保留，不能经普通别称绑定自动登记。
-        for b in definitions::parse(&text, &public) {
+        for b in definitions::parse(text, &public) {
             let term = &text[b.alias];
             if b.form != Form::Role && names::public_alias(term) {
                 words.entry(normalized(term)).or_insert(("public", false));
@@ -419,12 +462,12 @@ fn analyze(
                 .get(i)
                 .is_some_and(|r| r.start <= h.start && h.end <= r.end)
         }));
-        for b in definitions::parse(&text, &orgs) {
+        for b in definitions::parse(text, &orgs) {
             let (Some(a), Some(z), Some(c), Some(d)) = (
-                map[b.full.start],
-                map[b.full.end],
-                map[b.alias.start],
-                map[b.alias.end],
+                map.original(b.full.start),
+                map.original(b.full.end),
+                map.original(b.alias.start),
+                map.original(b.alias.end),
             ) else {
                 continue;
             };
@@ -449,7 +492,7 @@ fn analyze(
             });
         }
         candidates.extend(orgs);
-        let weak = names::people(&text, &mut candidates);
+        let weak = names::people(text, &mut candidates);
         if !weak.is_empty() {
             let strong: BTreeSet<_> = candidates
                 .iter()
@@ -464,7 +507,7 @@ fn analyze(
             }
         }
         let mut regions = vec![];
-        region::scan(&text, &mut regions);
+        region::scan(text, &mut regions);
         // 并列区划也符合名单句式（如“江苏省、广东省”）。仅消除同跨度的名单推断。
         let listed: BTreeSet<_> = regions
             .iter()
@@ -478,10 +521,10 @@ fn analyze(
         candidates.extend(regions);
     }
     let mut hits: Vec<_> = LITERAL
-        .find_iter(&text)
+        .find_iter(text)
         .map(|m| Hit::new(m.range(), "literal"))
         .collect();
-    hits.extend(dictionary.search(&text));
+    hits.extend(dictionary.search(text));
     // 本段定义仅在本段生效，已登记词的类型和确认状态始终优先。
     if !words.is_empty() {
         words.retain(|word, _| {
@@ -490,7 +533,7 @@ fn analyze(
                 .binary_search_by(|(key, _)| key.cmp(word))
                 .is_err()
         });
-        hits.extend(Dictionary::compile(words).search(&text));
+        hits.extend(Dictionary::compile(words).search(text));
     }
     let mut rule_orgs = BTreeSet::new();
     let mut projected_weak = BTreeSet::new();
@@ -499,7 +542,7 @@ fn analyze(
         let key = (h.start, h.end);
         if (h.kind == "org" || weak_people.contains(&key))
             && !fixed.contains(&key)
-            && let (Some(a), Some(b)) = (map[h.start], map[h.end])
+            && let (Some(a), Some(b)) = (map.original(h.start), map.original(h.end))
             && !rules.blocked(&input[a..b])
         {
             if h.kind == "org" {
@@ -778,6 +821,34 @@ mod tests {
         assert!(!valid_uscc(b"91990000I00000001P"));
         assert!(recognize("流水号 9909000000000003，条款编号 110012，联系人：待指定。").is_empty());
         assert_eq!(recognize("对公账号 9909000000000003")[0].kind, "account");
+    }
+
+    fn check_projection(s: &str) {
+        let (text, expected) = normalize(s);
+        let map = Projection::new(s);
+        assert_eq!(map.text, text);
+        for (i, at) in expected.iter().enumerate() {
+            assert_eq!(map.original(i), *at, "{s} {i}");
+        }
+    }
+
+    #[test]
+    fn sparse_projection_matches_complete_grapheme_map() {
+        for s in [
+            "",
+            "标准段落。",
+            "甲㍿乙ＡＢＣa\u{301}👩‍👧\r\n㌀丁",
+            "⒈㏎℉🧑🏽‍💻半角ｶﾞ",
+        ] {
+            check_projection(s);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_grapheme_offsets(s in "(?s).{0,160}") {
+            check_projection(&s);
+        }
     }
 
     #[test]

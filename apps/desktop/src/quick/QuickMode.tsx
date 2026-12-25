@@ -1,6 +1,7 @@
 // 极速模式：拖入/粘贴 → 自动判流 → 同屏摘要一键导出（≤ 2 步），
 // 回传件拖回 → 按短码与内容自动匹配 → 一键还原（≤ 2 步）。无需建项，本地加密暂存。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TaskSlot } from "../lib/task.ts";
 import { api, newTaskId, toCommandError } from "../api/client.ts";
 import type {
   CommandError,
@@ -14,6 +15,7 @@ import type {
   QuickPreviewRestoreResponse,
   QuickSaveRestoredResponse,
   ScanDocumentRequest,
+  RestoreVerificationReportDto,
   SavedRestoredFileDto,
   ScanFolderResponse,
   TaskProgress,
@@ -128,7 +130,7 @@ export function QuickMode({ active }: { active: boolean }) {
   const [recent, setRecent] = useState<QuickBatchListItemDto[]>([]);
   const [recentLoading, setRecentLoading] = useState(true);
   const [recentError, setRecentError] = useState<CommandError | null>(null);
-  const cancelled = useRef<string | null>(null);
+  const [tasks] = useState(() => new TaskSlot());
 
   const refresh = useCallback(async () => {
     setRecentLoading(true);
@@ -160,9 +162,10 @@ export function QuickMode({ active }: { active: boolean }) {
         return await run();
       } catch (e) {
         const err = toCommandError(e);
-        if (err.code !== "ERR_NER_ENGINE_LOADING" || cancelled.current === taskId) throw err;
+        if (err.code !== "ERR_NER_ENGINE_LOADING" || tasks.cancelled(taskId)) throw err;
         setView((v) => (v.k === "busy" && v.taskId === taskId ? { ...v, label: "正在准备本地识别引擎，准备完成后自动开始识别…" } : v));
         await new Promise((r) => setTimeout(r, 600));
+        if (tasks.cancelled(taskId)) throw err;
       }
     }
   };
@@ -170,11 +173,14 @@ export function QuickMode({ active }: { active: boolean }) {
   const previewRestore = useCallback(
     async (source: QuickInputSource, batchId: string) => {
       const taskId = newTaskId("quick-restore");
+      tasks.begin(taskId);
       busy(taskId, "正在还原并核对代号…");
       try {
         const preview = await api.quickPreviewRestore({ source, batchId, taskId }, onProgress);
+        if (tasks.cancelled(taskId)) return;
         setView({ k: "restore", preview, source, folder: source.kind === "Files" && source.folderRoot ? { root: source.folderRoot, name: baseName(source.folderRoot) } : undefined });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(toCommandError(e));
       }
     },
@@ -192,9 +198,11 @@ export function QuickMode({ active }: { active: boolean }) {
     async (source: QuickInputSource, forceFlow?: "Mask" | "Restore", folder?: FolderCtx) => {
       setError(null);
       const taskId = newTaskId("quick-inspect");
+      tasks.begin(taskId);
       busy(taskId, source.kind === "Files" ? phaseLabel({ phase: "Reading", current: 0, total: source.paths.length }, source.paths) : "正在识别公司、人员与敏感标识…", source.kind === "Files" ? source.paths : undefined);
       try {
         const r = await withEngine(taskId, () => api.quickInspect({ source, taskId, forceFlow }, onProgress));
+        if (tasks.cancelled(taskId)) return;
         if (r.mask?.skippedDuplicates.length) toast("warn", `${r.mask.skippedDuplicates.join("、")} 内容重复，已自动跳过。`);
         if (r.detectedFlow === "UnsupportedOnly") setView({ k: "pdfOnly", items: r.mask?.pdfRedirects ?? [] });
         else if (r.detectedFlow === "Mixed" && r.mixed) setView({ k: "mixed", ...r.mixed, folder });
@@ -209,6 +217,7 @@ export function QuickMode({ active }: { active: boolean }) {
         } else if (r.mask) setView({ k: "mask", data: r.mask, source, folder });
         else setView({ k: "home" });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(toCommandError(e));
       }
     },
@@ -220,12 +229,15 @@ export function QuickMode({ active }: { active: boolean }) {
   const scanPaths = useCallback(async (paths: string[]) => {
     setError(null);
     const taskId = newTaskId("quick-folder");
+    tasks.begin(taskId);
     busy(taskId, "正在扫描文件夹结构（已发现 0 份）…", undefined, "取消扫描");
     try {
       const scan = await scanFolder(paths, "Quick", taskId, onProgress);
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "home" });
       setFolderScan({ scan, paths });
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       fail(toCommandError(e));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -354,8 +366,8 @@ export function QuickMode({ active }: { active: boolean }) {
                 total={view.total}
                 cancelLabel={view.cancel ?? "取消识别"}
                 onCancel={() => {
-                  cancelled.current = view.taskId;
-                  void api.cancelTask(view.taskId);
+                  tasks.cancel(view.taskId);
+                  void api.cancelTask(view.taskId).catch(() => {});
                   toast("ok", view.cancel ? "已取消扫描，未读取任何文件内容。" : "已取消本次识别，未改动任何文件。");
                   setView({ k: "home" });
                 }}
@@ -728,7 +740,7 @@ function QuickMaskView({
   const fileList = filesOpen && !text && (
     <FileColumn files={data.files} policies={policies} total={data.files.length + pdfs.length} onRemove={(f) => onReinspect([...data.files.filter((x) => x !== f).map((x) => x.path), ...pdfs.map((p) => p.path)])}>
       {pdfs.map((p) => (
-        <li key={p.fileId} className="flex h-9 items-center gap-2 px-3 text-[13px] text-ink-400" title="极速模式暂不支持 PDF，已自动排除">
+        <li key={p.fileId} className="flex h-9 items-center gap-2 px-3 text-[13px] text-ink-500" title="极速模式暂不支持 PDF，已自动排除">
           <Icon name="alert" className="h-4 w-4 shrink-0 text-amber-500" />
           <span className="min-w-0 flex-1 truncate">{p.fileName}</span>
         </li>
@@ -776,10 +788,10 @@ function QuickMaskView({
                       <span className="min-w-0 flex-1 truncate" title={`${p.fileName}：极速模式不支持 PDF，已跳过`}>
                         {p.fileName}：已跳过，PDF 需项目模式
                       </span>
-                      <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => onToProject([p.path])}>
+                      <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 font-medium underline-offset-2 hover:underline" onClick={() => onToProject([p.path])}>
                         去项目模式
                       </button>
-                      <button type="button" className="shrink-0 underline-offset-2 hover:underline" onClick={() => setPdfs((x) => x.filter((y) => y !== p))}>
+                      <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 underline-offset-2 hover:underline" onClick={() => setPdfs((x) => x.filter((y) => y !== p))}>
                         移出
                       </button>
                     </div>
@@ -980,15 +992,16 @@ function MaskDone({ result, copy, onNext }: { result: QuickExportMaskedResponse;
   const keyNeeded = result.memoryOnly && !result.batch.exportedKeyFile;
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-3">
-      <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-ink-200 bg-white" aria-live="polite" data-gate="main">
+      <section className="flex min-h-0 flex-1 flex-col border-y-[1.5px] border-ink-900 bg-white" aria-live="polite" data-gate="main">
         <div className="shrink-0 border-b border-ink-900 px-4 pb-3 pt-4">
           <p className="flex items-center gap-3 font-serif text-[19px] font-bold tracking-[0.04em] text-ink-900">
             <Stamp>已核对</Stamp>
             {text ? (copied ? "已脱敏并复制" : "已脱敏，复制失败，请勿粘贴原文") : `已导出 ${n} 份`}
             <span className="rounded-sm border border-ink-300 px-1.5 font-mono text-[12px] font-normal tracking-normal text-ink-600">#{result.batch.shortCode}</span>
           </p>
-          <p className="mt-1 text-[13px] text-ink-600" title={result.memoryOnly ? "内存模式：关闭软件后对照表立即销毁" : `对照表已加密暂存 ${RETENTION_LABEL[result.retention]}`}>
-            {keyNeeded ? "关闭即销毁，需还原请先导出钥匙" : `无遗留原文 · 改完${text ? "粘贴" : "拖"}回即可还原`}
+          <p className={`mt-2.5 text-[13px] ${keyNeeded ? "flex w-fit items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-900" : "text-ink-600"}`} title={result.memoryOnly ? "内存模式：关闭软件后对照表立即销毁" : `对照表已加密暂存 ${RETENTION_LABEL[result.retention]}`}>
+            {keyNeeded && <Icon name="alert" className="h-4 w-4 shrink-0 text-amber-700" />}
+            {keyNeeded ? "关闭即销毁，需还原请先导出钥匙" : `登记词已复查 · 改完${text ? "粘贴" : "拖"}回即可还原`}
           </p>
           {result.outputRootDir && (
             <p className="mt-1 truncate text-[13px] text-ink-600" title={result.outputRootDir}>
@@ -1161,8 +1174,10 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
   const text = copy !== null;
   const [copied, setCopied] = useState(copy?.copied ?? false);
   const toast = useToast();
-  const [showReport, setShowReport] = useState(false);
   const suspect = saved.report.totalSuspectCount;
+  const many = (saved.savedFiles?.length ?? 0) > 1;
+  // 还有待核对项时直接摊开明细；多份文件先给逐份结果。
+  const [showReport, setShowReport] = useState(suspect > 0 && !many);
   const confirmed = saved.report.totalConfirmedSuspectCount ?? 0;
   const title = doneTitle(saved.report, { text, copied, fileName: saved.outputFileName });
   return (
@@ -1172,24 +1187,27 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
           <Stamp tone={suspect ? "amber" : "seal"}>{suspect ? "待核对" : "已还原"}</Stamp>
           {title}
         </p>
-        <p className="mt-1 text-[13px] text-ink-600">
-          对应外发记录 #{saved.matchedBatchShortCode} · {doneStats(saved.report)}
-          {!text && (saved.outputRootDir ?? saved.outputPath) && (
-            <span className="ml-1 text-ink-500" data-selectable="true">
-              · {saved.outputRootDir ? `已按原文件夹层级输出到 ${saved.outputRootDir}` : saved.outputPath}
-            </span>
-          )}
+        <p className="mt-2.5 text-[13px] text-ink-600">
+          对应外发记录 #{saved.matchedBatchShortCode}{!showReport && ` · ${doneStats(saved.report)}`}
         </p>
+        {!text && (saved.outputRootDir ?? saved.outputPath) && (
+          <p className="mt-1 truncate text-[13px] text-ink-600" title={saved.outputRootDir ?? saved.outputPath}>
+            {saved.outputRootDir ? "已按原文件夹层级输出到：" : "输出到："}
+            <span className="font-mono text-[12px] text-ink-800" data-selectable="true">{saved.outputRootDir ?? saved.outputPath}</span>
+          </p>
+        )}
         {confirmed > 0 && !suspect && <p className="mt-0.5 text-[13px] text-ink-600">含人工确认还原 {confirmed} 处。</p>}
       </section>
       {showReport ? (
         <div className="flex min-h-0 flex-1 overflow-hidden border border-ink-200">
           <RestoreSummary report={saved.report} restoredText={text ? saved.restoredText : undefined} header={null} done />
         </div>
-      ) : saved.savedFiles && saved.savedFiles.length > 1 ? (
-        <SavedFiles files={saved.savedFiles} />
+      ) : text ? (
+        <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap border border-ink-200 bg-white px-4 py-2 text-[13px] leading-relaxed text-ink-700" data-selectable="true" aria-label="还原后的文字">
+          {saved.restoredText}
+        </div>
       ) : (
-        <span className="flex-1" />
+        <SavedFiles files={savedRows(saved)} />
       )}
       <div className="flex shrink-0 flex-nowrap items-center gap-2" data-gate="actionbar">
         {text && !copied && (
@@ -1206,7 +1224,11 @@ function RestoreDone({ saved, copy, onNext }: { saved: QuickSaveRestoredResponse
             {saved.outputRootDir ? "打开输出文件夹" : "打开文件夹"}
           </Button>
         )}
-        {(suspect > 0 || confirmed > 0) && !showReport && <Button onClick={() => setShowReport(true)}>查看明细</Button>}
+        {(suspect > 0 || confirmed > 0) && (
+          <Button aria-expanded={showReport} onClick={() => setShowReport((v) => !v)}>
+            {showReport ? "收起明细" : "查看明细"}
+          </Button>
+        )}
         <span className="flex-1" />
         <Button onClick={onNext}>继续处理</Button>
       </div>
@@ -1233,6 +1255,12 @@ export function FormatNote({ file }: { file: { format: string; encodingPreserved
 }
 
 export const dirName = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
+
+/** 单份还原也列一行结果，与多份同款。 */
+export function savedRows(s: { outputPath: string; outputFileName: string; report: RestoreVerificationReportDto; savedFiles?: SavedRestoredFileDto[] }): SavedRestoredFileDto[] {
+  if (s.savedFiles?.length) return s.savedFiles;
+  return [{ sourceFileName: s.outputFileName, outputPath: s.outputPath, outputFileName: s.outputFileName, exactCount: s.report.totalExactCount, confirmedSuspectCount: s.report.totalConfirmedSuspectCount ?? 0, remainingSuspectCount: s.report.totalSuspectCount }];
+}
 
 /** 批量还原逐份结果：相对路径 + 还原数与待核对数。 */
 export function SavedFiles({ files }: { files: SavedRestoredFileDto[] }) {

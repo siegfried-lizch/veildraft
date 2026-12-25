@@ -6,7 +6,7 @@ import { toCommandError } from "../api/client.ts";
 import type { CommandError, EntityKind, ScanDocumentBlockDto, ScanDocumentRequest, ScanDocumentResponse } from "../api/types.ts";
 import { SELECTION_HINT, checkSelection, guessKind, segments } from "../lib/fulltext.ts";
 import { KIND_LABEL, PICK_KINDS } from "../lib/logic.ts";
-import { FIND_EVENT } from "../lib/shell.ts";
+import { FIND_EVENT, keyHint } from "../lib/shell.ts";
 import { Button, Icon, Spinner, dialogOpen } from "../ui/kit.tsx";
 
 const PAGE = 80;
@@ -225,23 +225,26 @@ export function FullTextView({
           返回摘要
         </button>
         {files.length > 1 ? (
-          <select
-            aria-label="切换文件"
-            value={page?.fileId}
-            onChange={(e) => {
-              // 换文件：上一份文件里的划词选区作废，不能带到新文件里补录。
-              clearPick();
-              setFileId(e.target.value);
-            }}
-            className="h-7 min-w-0 max-w-[180px] shrink truncate rounded-sm border border-ink-300 bg-white pl-2 pr-6 text-[13px] text-ink-900 hover:border-ink-600"
-          >
-            {files.map((f) => (
-              <option key={f.fileId} value={f.fileId} disabled={f.excluded}>
-                {f.fileName}
-                {f.excluded ? "（已排除）" : ""}
-              </option>
-            ))}
-          </select>
+          <span className="relative inline-flex min-w-0 max-w-[200px] shrink">
+            <select
+              aria-label="切换文件"
+              value={page?.fileId}
+              onChange={(e) => {
+                // 换文件：上一份文件里的划词选区作废，不能带到新文件里补录。
+                clearPick();
+                setFileId(e.target.value);
+              }}
+              className="h-7 w-full min-w-0 appearance-none truncate rounded-sm border border-ink-300 bg-white pl-2 pr-6 text-[13px] text-ink-900 hover:border-ink-600"
+            >
+              {files.map((f) => (
+                <option key={f.fileId} value={f.fileId} disabled={f.excluded}>
+                  {f.fileName}
+                  {f.excluded ? "（已排除）" : ""}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-500" />
+          </span>
         ) : (
           <span className="min-w-0 max-w-[180px] shrink truncate text-[13px] text-ink-600" title={name}>
             {name}
@@ -269,7 +272,7 @@ export function FullTextView({
             className="h-7 w-full rounded-sm border border-ink-300 bg-ink-50 pl-7 pr-7 text-[13px] placeholder:text-ink-500 hover:border-ink-600 focus:bg-white"
           />
           {input && (
-            <button type="button" aria-label="清空搜索" onClick={() => setInput("")} className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-sm text-ink-500 hover:bg-ink-100">
+            <button type="button" aria-label="清空搜索" onClick={() => setInput("")} className="absolute right-0.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-ink-500 hover:bg-ink-100">
               <Icon name="cross" className="h-3 w-3" />
             </button>
           )}
@@ -299,7 +302,7 @@ export function FullTextView({
                 </option>
               ))}
             </select>
-            <Button size="sm" busy={adding} disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => void add()} title="Alt+Enter">
+            <Button size="sm" busy={adding} disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => void add()} title={keyHint("Alt+Enter")}>
               加入替换
             </Button>
             <Button size="sm" variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={clearPick}>
@@ -388,7 +391,7 @@ function Block({ b, current, head }: { b: ScanDocumentBlockDto; current?: string
   const segs = segments(b.text, b.highlights, b.searchMatches);
   return (
     <div className={head ? "mt-2 border-t border-dotted border-ink-300 pt-2 first:mt-0 first:border-t-0 first:pt-0" : ""}>
-      {head && <p className="mb-0.5 select-none text-[11px] tracking-[0.06em] text-ink-400">{b.location}</p>}
+      {head && <p className="mb-0.5 select-none text-[12px] tracking-[0.04em] text-ink-500">{b.location}</p>}
       <p data-text={b.blockIndex} className="whitespace-pre-wrap text-[14px] leading-[1.9] text-ink-900 [overflow-wrap:anywhere]">
         {segs.map((s) => {
             const id = s.match === undefined ? undefined : `${b.blockIndex}:${s.match}`;

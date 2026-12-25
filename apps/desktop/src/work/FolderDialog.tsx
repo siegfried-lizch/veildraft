@@ -176,7 +176,7 @@ export function FolderDialog({
           <p className="flex flex-wrap items-center gap-x-2 border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-900">
             极速模式暂不支持 PDF（共 {pdf.length} 份），如需一并处理请切到项目模式
             {onToProject && (
-              <button type="button" onClick={onToProject} className="font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700">
+              <button type="button" onClick={onToProject} className="-my-0.5 flex h-6 items-center rounded-sm font-medium text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700">
                 转到项目处理
               </button>
             )}
@@ -185,7 +185,7 @@ export function FolderDialog({
         {skipped === 0 && scan.ignoredSystemFileCount > 0 && <p className="text-ink-500">系统临时或隐藏文件（已自动忽略 {scan.ignoredSystemFileCount} 项）</p>}
         {skipped > 0 && (
           <div>
-            <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 rounded-sm text-ink-800 hover:text-ink-900">
+            <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex min-h-6 items-center gap-1 rounded-sm text-ink-800 hover:text-ink-900">
               <Icon name={open ? "chevronDown" : "chevronRight"} className="h-4 w-4" />
               已跳过 {skipped} 份文件{open ? "" : "（点此查看原因）"}
             </button>

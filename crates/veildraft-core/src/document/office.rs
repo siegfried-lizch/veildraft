@@ -53,15 +53,29 @@ pub(super) fn xml_part(path: &str) -> bool {
 fn utf8(data: &[u8]) -> Result<&str> {
     std::str::from_utf8(data).map_err(invalid)
 }
-fn parse(xml: &str) -> Result<Document<'_>> {
-    Document::parse_with_options(
+pub(super) fn parse(xml: &str) -> Result<Document<'_>> {
+    let doc = Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
             nodes_limit: 1_000_000,
             ..Default::default()
         },
     )
-    .map_err(invalid)
+    .map_err(invalid)?;
+    // 表格和段落按祖先归组。先按文档序检查元素层数，避免反复遍历极深子树。
+    const MAX_DEPTH: usize = 256;
+    let mut ends = Vec::new();
+    for node in doc.descendants().filter(Node::is_element) {
+        let range = node.range();
+        while ends.last().is_some_and(|end| *end <= range.start) {
+            ends.pop();
+        }
+        if ends.len() == MAX_DEPTH {
+            return Err(Error::Document);
+        }
+        ends.push(range.end);
+    }
+    Ok(doc)
 }
 // 旧版 VML 常见未声明前缀、裸 &、HTML 换行及未加引号的属性。
 // 只修补已知词法偏差；仍须严格解析、按图清理并执行部件残留复查。
@@ -188,10 +202,18 @@ fn node_patch(raw: &str, decoded: &str, changes: Vec<Edit>) -> Result<String> {
             part: None,
         });
     }
+    // 只存编辑端点。超长 w:t 可能只有一处命中，逐字符建树会放大峰值内存。
     let mut offsets = BTreeMap::new();
+    for (r, _) in &changes {
+        decoded.get(r.clone()).ok_or(Error::Document)?;
+        offsets.insert(r.start, 0);
+        offsets.insert(r.end, 0);
+    }
     let mut pos = 0;
     for (i, c) in decoded.char_indices() {
-        offsets.insert(i, pos);
+        if let Some(raw_at) = offsets.get_mut(&i) {
+            *raw_at = pos;
+        }
         let remaining = raw.get(pos..).ok_or(Error::Document)?;
         pos += if remaining.starts_with('&') {
             remaining.find(';').ok_or(Error::Document)? + 1

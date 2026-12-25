@@ -1,7 +1,41 @@
 use super::*;
 use crate::model::{Batch, Operation};
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
+
+// 仅识别 for_ai 生成的完整前置段落。正文的缩进、尾部空白及引用均原样保留。
+fn ai_body(text: &str) -> Option<&str> {
+    let rest = text
+        .trim_start()
+        .strip_prefix(AI_NOTICE)?
+        .trim_start_matches([' ', '\t']);
+    rest.strip_prefix("\n\n")
+        .or_else(|| rest.strip_prefix("\r\n\r\n"))
+}
+
+// 快速匹配、指纹选批和保存时重验确认区间都基于同一份正文。
+// 常用的无 BOM UTF-8 可直接借用原字节，其他编码沿用文档编解码器。
+pub(super) fn returned_data(input: Input<'_>) -> Result<Cow<'_, [u8]>> {
+    let data = input.data;
+    if !matches!(input.format, Format::Txt | Format::Md) {
+        return Ok(Cow::Borrowed(data));
+    }
+    if data.len() > MAX_INPUT_BYTES {
+        return Err(Error::Document);
+    }
+    if matches!(input.policy.encoding, None | Some(Encoding::Utf8))
+        && let Ok(text) = std::str::from_utf8(data)
+        && !text.starts_with('\u{feff}')
+    {
+        return Ok(Cow::Borrowed(ai_body(text).unwrap_or(text).as_bytes()));
+    }
+    let (codec, text) = codec::decode(data, input.policy.encoding)?;
+    match ai_body(&text) {
+        Some(content) => Ok(Cow::Owned(codec.encode(content)?)),
+        None => Ok(Cow::Borrowed(data)),
+    }
+}
+
 static LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"[\[［【][^\]］】\n\r\[［【:：]{1,128}[\]］】]|(?:公司|机构|人员|地址|地区|标识|敏感词)[A-Z]+(?:(?:的?简称|英文简称|英文名|曾用名)[0-9]*|(?:[、,，/]\s*[A-Z]+)*)|(?:金额|比率|数值)[0-9]+|(?i:Company|Person|Organization|Amount|Ratio|Quantity)\s+[a-zA-Z0-9]+"
@@ -172,7 +206,12 @@ impl Project {
         let Some(code) = crate::quick::parse_code(std::path::Path::new(name)) else {
             return Ok(None);
         };
-        let hash = input.hash();
+        let data = returned_data(input)?;
+        let hash = Input {
+            data: &data,
+            ..input
+        }
+        .hash();
         let mut ids: Vec<_> = self
             .batches()
             .iter()
@@ -379,6 +418,11 @@ impl Project {
         choice: Selection,
         checks: &[ConfirmedSuspect],
     ) -> Result<Restored> {
+        let data = returned_data(input)?;
+        let input = Input {
+            data: &data,
+            ..input
+        };
         let source = self.select_source(input, choice)?;
         let record = source.and_then(|(b, f)| {
             self.0

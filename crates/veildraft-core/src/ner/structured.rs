@@ -141,6 +141,22 @@ pub(super) fn scan(text: &str, hits: &mut Vec<Hit>) {
             hits.push(Hit::new(m.range(), kind));
         }
     }
+    // 复制文档可能在编号内部插入不可见分隔符。沿用原校验规则，保留
+    // 原始区间供精确还原，不拼接不同列、换行或普通空格两侧的数字。
+    static SPLIT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"[a-zA-Z0-9]+(?:[\u{200b}-\u{200f}\u{2060}\u{feff}\u{ad}]+[a-zA-Z0-9]+)+")
+    });
+    if text
+        .chars()
+        .any(|c| !c.is_whitespace() && crate::model::ignored(c))
+    {
+        for m in SPLIT.find_iter(text) {
+            let token: String = m.as_str().chars().filter(char::is_ascii).take(33).collect();
+            if let Some(kind) = structured(&token, &text[..m.start()]) {
+                hits.push(Hit::new(m.range(), kind));
+            }
+        }
+    }
     // 同跨度优先保留身份证、统一社会信用代码等已有校验结果。
     documents(text, hits);
     for (kind, re) in CONTACT.iter() {

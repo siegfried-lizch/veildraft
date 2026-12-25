@@ -88,10 +88,10 @@ export function RestoreSummary({
           </p>
           {onChecked && pickable.length > 1 && (
             <span className="flex shrink-0 items-center gap-1 text-[12px]">
-              <button type="button" className="rounded-sm px-1.5 py-0.5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" onClick={() => onChecked(new Set(pickable.map((r) => r.suspect!.suspectId!)))}>
+              <button type="button" className="flex h-6 items-center rounded-sm px-1.5 text-seal-800 underline decoration-seal-200 underline-offset-4 hover:decoration-seal-700" onClick={() => onChecked(new Set(pickable.map((r) => r.suspect!.suspectId!)))}>
                 全选可确认项
               </button>
-              <button type="button" className="rounded-sm px-1.5 py-0.5 text-ink-600 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-600" onClick={() => onChecked(new Set(pickable.filter((r) => !on(r.suspect)).map((r) => r.suspect!.suspectId!)))}>
+              <button type="button" className="flex h-6 items-center rounded-sm px-1.5 text-ink-600 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-600" onClick={() => onChecked(new Set(pickable.filter((r) => !on(r.suspect)).map((r) => r.suspect!.suspectId!)))}>
                 反选
               </button>
             </span>
@@ -149,14 +149,14 @@ function Row({ r, first, active, on, editable, onKey, onOpen, onSet }: { r: Rest
     >
       {s ? (
         pick && editable ? (
-          <input type="checkbox" tabIndex={-1} className="h-4 w-4 shrink-0 accent-seal-700" checked={on} aria-label={`确认按建议还原 ${s.matchedText}`} onChange={(e) => onSet(e.target.checked)} />
+          <input type="checkbox" tabIndex={-1} className="h-4 w-4 shrink-0 accent-ink-800" checked={on} aria-label={`确认按建议还原 ${s.matchedText}`} onChange={(e) => onSet(e.target.checked)} />
         ) : (
           <span className="w-4 shrink-0 text-center text-ink-400" aria-hidden="true">—</span>
         )
       ) : (
         <span className="w-4 shrink-0" aria-hidden="true" />
       )}
-      <button type="button" tabIndex={-1} onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+      <button type="button" tabIndex={-1} onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left">
         <GroupTag group={r.group} on={on} pick={pick} />
         <span className="w-24 shrink-0 truncate text-ink-500" title={where}>
           {r.location}
@@ -252,7 +252,7 @@ function SuspectDetail({ row, on, editable, onSet }: { row: RestoreRow; on: bool
         <div className="shrink-0 border-t border-ink-200 px-3 py-2.5">
           {editable ? (
             <label className="flex items-center gap-2 text-[13px] font-medium text-ink-900">
-              <input type="checkbox" className="h-4 w-4 accent-seal-700" checked={on} onChange={(e) => onSet(e.target.checked)} />
+              <input type="checkbox" className="h-4 w-4 accent-ink-800" checked={on} onChange={(e) => onSet(e.target.checked)} />
               确认按建议还原这一处
             </label>
           ) : (

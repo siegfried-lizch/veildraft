@@ -2,6 +2,7 @@
 // 额外解锁文字版 PDF、金额等比例缩放（弱保护强确认）、归并到已有实体与确认两字以内短简称；
 // 拖入含代号的回传件自动走项目批次还原（复用同一还原摘要组件）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TaskSlot } from "../lib/task.ts";
 import { api, newTaskId, toCommandError } from "../api/client.ts";
 import type {
   CommandError,
@@ -23,7 +24,7 @@ import { doneStats, doneTitle, restoreRisk, validChecked } from "../lib/restore.
 import { FULLTEXT_EVENT } from "../lib/shell.ts";
 import { hasLabel, summaryRows, summaryTotal, type SummaryRow } from "../lib/quick.ts";
 import { errorAction } from "../lib/errors.ts";
-import { FormatNote, OutputName, SavedFiles, copyResult, dirName, phaseLabel, type CopyResult } from "../quick/QuickMode.tsx";
+import { FormatNote, OutputName, SavedFiles, savedRows, copyResult, dirName, phaseLabel, type CopyResult } from "../quick/QuickMode.tsx";
 import { ManualTermDialog, PasteDialog } from "../quick/dialogs.tsx";
 import { Button, Checkbox, Dialog, ErrorNotice, Icon, InlineSelect, Progress, Stamp, useToast } from "../ui/kit.tsx";
 import { ActionBar } from "../work/ActionBar.tsx";
@@ -72,7 +73,7 @@ export function ProjectWork({ active }: { active: boolean }) {
   const [paste, setPaste] = useState(false);
   const [pickFor, setPickFor] = useState<{ source: Source; ids: string[]; queue: string[]; folder?: FolderCtx } | null>(null);
   const [folderScan, setFolderScan] = useState<ScanFolderResponse | null>(null);
-  const cancelled = useRef<string | null>(null);
+  const [tasks] = useState(() => new TaskSlot());
 
   const home = () => setView({ k: "home" });
   const fail = (e: unknown) => {
@@ -86,14 +87,17 @@ export function ProjectWork({ active }: { active: boolean }) {
   const restore = useCallback(
     async (source: Source, queue: string[], batchId?: string, folder?: FolderCtx) => {
       const taskId = newTaskId("restore");
+      tasks.begin(taskId);
       setView({ k: "busy", taskId, label: "正在匹配项目代号并还原内容…" });
       try {
         const preview = await api.previewRestore({ source, batchId, taskId }, onProgress);
+        if (tasks.cancelled(taskId)) return;
         if (preview.report.requiresBatchSelection) {
           setPickFor({ source, ids: preview.report.candidateBatchIds ?? [], queue, folder });
           setView({ k: "home" });
         } else setView({ k: "restore", source, preview, batchId, queue, folder });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(e);
       }
     },
@@ -105,9 +109,11 @@ export function ProjectWork({ active }: { active: boolean }) {
     async (paths: string[], force?: "mask", folder?: FolderCtx) => {
       setError(null);
       const taskId = newTaskId("inspect");
+      tasks.begin(taskId);
       setView({ k: "busy", taskId, label: phaseLabel({ phase: "Reading", current: 0, total: paths.length }, paths), paths });
       try {
         const scan = await api.inspectFiles(paths, taskId, onProgress, folder?.root);
+        if (tasks.cancelled(taskId)) return;
         if (scan.skippedDuplicates.length) toast("warn", `${scan.skippedDuplicates.join("、")} 内容重复，已自动跳过。`);
         const usable = scan.files.filter((f) => !f.blockingError);
         const back = usable.filter((f) => f.risks.some((r) => r.category === "ExistingTokenCollision")).map((f) => f.path);
@@ -128,6 +134,7 @@ export function ProjectWork({ active }: { active: boolean }) {
         // 识别结果只进本次会话的计划，导出成功后才写入项目映射本。
         setView({ k: "mask", scan, folder, again: () => void inspect(paths, "mask", folder) });
       } catch (e) {
+        if (tasks.cancelled(taskId)) return;
         fail(e);
       }
     },
@@ -139,12 +146,15 @@ export function ProjectWork({ active }: { active: boolean }) {
   const scanPaths = useCallback(async (paths: string[]) => {
     setError(null);
     const taskId = newTaskId("folder");
+    tasks.begin(taskId);
     setView({ k: "busy", taskId, label: "正在扫描文件夹结构（已发现 0 份）…", cancel: "取消扫描" });
     try {
       const scan = await scanFolder(paths, "Project", taskId, onProgress);
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "home" });
       setFolderScan(scan);
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       fail(e);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -199,6 +209,7 @@ export function ProjectWork({ active }: { active: boolean }) {
       return;
     }
     const taskId = newTaskId("inspect-text");
+    tasks.begin(taskId);
     setView({ k: "busy", taskId, label: "正在识别公司、人员与敏感标识…" });
     try {
       let scan: DocInspectResponse;
@@ -208,16 +219,18 @@ export function ProjectWork({ active }: { active: boolean }) {
           break;
         } catch (e) {
           const err = toCommandError(e);
-          if (err.code !== "ERR_NER_ENGINE_LOADING" || cancelled.current === taskId) throw err;
+          if (err.code !== "ERR_NER_ENGINE_LOADING" || tasks.cancelled(taskId)) throw err;
           setView((v) => (v.k === "busy" && v.taskId === taskId ? { ...v, label: "正在准备本地识别引擎，准备完成后自动开始识别…" } : v));
           await new Promise((r) => setTimeout(r, 600));
+          if (tasks.cancelled(taskId)) return;
         }
       }
-      if (cancelled.current === taskId) return;
+      if (tasks.cancelled(taskId)) return;
       setView({ k: "mask", scan, again: () => void handleText(text) });
     } catch (e) {
+      if (tasks.cancelled(taskId)) return;
       const err = toCommandError(e);
-      if (err.code === "ERR_CANCELLED" || cancelled.current === taskId) {
+      if (err.code === "ERR_CANCELLED") {
         toast("ok", "已取消本次识别。");
         setView({ k: "home" });
       } else if (err.code === "ERR_INVALID_INPUT") {
@@ -278,8 +291,10 @@ export function ProjectWork({ active }: { active: boolean }) {
                 total={view.total}
                 cancelLabel={view.cancel ?? "取消识别"}
                 onCancel={() => {
-                  cancelled.current = view.taskId;
-                  void api.cancelTask(view.taskId);
+                  tasks.cancel(view.taskId);
+                  void api.cancelTask(view.taskId).catch(() => {});
+                  toast("ok", view.cancel ? "已取消扫描，未读取任何文件内容。" : "已取消本次识别，未改动任何文件。");
+                  home();
                 }}
               />
             </section>
@@ -402,7 +417,7 @@ function ProjectPickBatch({ ids, onClose, onPick }: { ids: string[]; onClose: ()
       <p className="mb-3 text-[13px] text-ink-600">金额经过随机等比缩放，请按外发时间与备注选对批次</p>
       <fieldset className="space-y-1.5">
         {batches.map((b) => (
-          <label key={b.id} className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === b.id ? "border-seal-600 bg-seal-50/60" : "border-ink-200"}`}>
+          <label key={b.id} className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-[13px] ${chosen === b.id ? "border-ink-900 bg-seal-50/60" : "border-ink-200"}`}>
             <input type="radio" name="project-batch" className="h-4 w-4 accent-ink-800" checked={chosen === b.id} onChange={() => setChosen(b.id)} />
             <span className="tabular-nums text-ink-700">{formatTime(b.exportedAt)}</span>
             <span className="text-ink-600">{b.fileCount} 份</span>
@@ -647,7 +662,7 @@ function ProjectMaskView({
           <span className="min-w-0 flex-1 truncate" title={f.blockingError!.message}>
             {f.fileName}：{f.blockingError!.title}
           </span>
-          <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => onReinspect(scan.files.filter((x) => x !== f).map((x) => x.path))}>
+          <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 font-medium underline-offset-2 hover:underline" onClick={() => onReinspect(scan.files.filter((x) => x !== f).map((x) => x.path))}>
             移出此文件
           </button>
         </p>
@@ -982,7 +997,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
   const toast = useToast();
   const [copied, setCopied] = useState(view.k === "textDone" ? view.copy.copied : view.k === "restoreDone" ? (view.text?.copied ?? true) : true);
   const [notice, setNotice] = useState(view.k === "textDone" ? view.copy.notice : true);
-  const [showReport, setShowReport] = useState(false);
+  // 还有待核对项时直接摊开明细；多份文件先给逐份结果。
+  const [showReport, setShowReport] = useState(view.k === "restoreDone" && (view.saved ?? view.text)!.report.totalSuspectCount > 0 && (view.saved?.savedFiles?.length ?? 0) <= 1);
   const [audit, setAudit] = useState(false);
   /** 只重写剪贴板，不再提交批次。 */
   const recopy = async (value: string, withNotice: boolean) => {
@@ -998,7 +1014,7 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
   let primary: React.ReactNode = null;
   if (view.k === "maskDone") {
     title = `已导出 ${view.result.exportedFiles.length} 份`;
-    sub = view.result.outputRootDir ? `已按原文件夹层级输出到：${view.result.outputRootDir}` : "无遗留原文 · 改完拖回即可还原";
+    sub = view.result.outputRootDir ? `已按原文件夹层级输出到：${view.result.outputRootDir}` : "登记词已复查 · 改完拖回即可还原";
     lines = (
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {view.result.exportedFiles.map((f) => (
@@ -1061,8 +1077,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
     stamp = { label: report.totalSuspectCount ? "待核对" : "已还原", amber: report.totalSuspectCount > 0 || (!!t && !copied) };
     sub = (
       <>
-        {doneStats(report)}
-        {confirmed > 0 && !report.totalSuspectCount ? `；含人工确认还原 ${confirmed} 处` : ""}
+        {!showReport && doneStats(report)}
+        {!showReport && confirmed > 0 && !report.totalSuspectCount ? `；含人工确认还原 ${confirmed} 处` : ""}
         {s?.outputRootDir && (
           <span className="mt-0.5 block truncate" title={s.outputRootDir}>
             已按原文件夹层级输出到：<span className="font-mono text-[12px] text-ink-800" data-selectable="true">{s.outputRootDir}</span>
@@ -1074,8 +1090,8 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <RestoreSummary report={report} restoredText={t?.restoredText} header={null} done />
       </div>
-    ) : s?.savedFiles && s.savedFiles.length > 1 ? (
-      <SavedFiles files={s.savedFiles} />
+    ) : s ? (
+      <SavedFiles files={savedRows(s)} />
     ) : t ? (
       <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-2 text-[13px] leading-relaxed text-ink-700" data-selectable="true" aria-label="还原后的文字">
         {t.restoredText}
@@ -1095,7 +1111,11 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
             重试复制
           </Button>
         )}
-        {(report.totalSuspectCount > 0 || confirmed > 0) && !showReport && <Button onClick={() => setShowReport(true)}>查看明细</Button>}
+        {(report.totalSuspectCount > 0 || confirmed > 0) && (
+          <Button aria-expanded={showReport} onClick={() => setShowReport((v) => !v)}>
+            {showReport ? "收起明细" : "查看明细"}
+          </Button>
+        )}
       </>
     );
   }
@@ -1110,7 +1130,7 @@ function Done({ view, onNext, onNextRestore }: { view: Extract<View, { k: "maskD
             <Stamp tone={stamp.amber ? "amber" : "seal"}>{stamp.label}</Stamp>
             {title}
           </p>
-          {sub && <p className="mt-1 text-[13px] text-ink-600">{sub}</p>}
+          {sub && <p className="mt-2.5 text-[13px] text-ink-600">{sub}</p>}
         </div>
         {lines}
       </section>

@@ -232,7 +232,7 @@ struct MaskView: View {
                 s.context(t.raw)
               } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(t.id + " ×\(t.count)").fontWeight(.semibold).strikethrough(!t.on)
+                  Text(t.id + " ×\(t.count)").fontWeight(.semibold)
                     .foregroundStyle(t.on ? Color.ink : .mute)
                   Text(t.tag).font(.footnote.monospaced()).foregroundStyle(
                     t.on ? Color.seal : .mute)
@@ -541,7 +541,7 @@ struct Done: View {
           if s.result.yes("publicReleased") {
             Text("已放行公开信息，请核对后发送").font(.caption).foregroundStyle(Color.ochre)
           } else {
-            Text(restoring ? stats(r) : "零敏感原文残留").font(.caption).foregroundStyle(Color.pine)
+            Text(restoring ? stats(r) : "登记词已复查").font(.caption).foregroundStyle(Color.pine)
           }
         }
       }.padding(.vertical, 12).padding(.horizontal, 16)

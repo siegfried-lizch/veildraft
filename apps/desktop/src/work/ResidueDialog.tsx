@@ -84,7 +84,7 @@ export function ResidueDialog({
         onClose={() => setConfirming(false)}
         footer={
           <>
-            <Button variant="primary" data-autofocus onClick={() => setConfirming(false)}>
+            <Button data-autofocus onClick={() => setConfirming(false)}>
               取消
             </Button>
             <Button variant="danger" onClick={() => onRelease(chosen.map((g) => g.allowKey!))}>
@@ -116,7 +116,7 @@ export function ResidueDialog({
           <Button variant="primary" data-autofocus onClick={onClose}>
             返回摘要
           </Button>
-          <Button variant="danger" disabled={!chosen.length} onClick={() => setConfirming(true)}>
+          <Button variant="dangerOutline" disabled={!chosen.length} onClick={() => setConfirming(true)}>
             放行所选
           </Button>
         </>
@@ -150,7 +150,7 @@ export function ResidueDialog({
                 <span className="flex-1" />
                 {h.why && <span className="shrink-0 text-[12px] text-ink-500">{h.why}</span>}
                 {onExclude && files.length === 1 && (
-                  <button type="button" className="shrink-0 text-[12px] text-ink-700 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-700" title={files[0][1]} onClick={() => onExclude(files[0][0])}>
+                  <button type="button" className="flex h-6 shrink-0 items-center rounded-sm px-1 text-[12px] text-ink-700 underline decoration-ink-300 underline-offset-4 hover:decoration-ink-700" title={files[0][1]} onClick={() => onExclude(files[0][0])}>
                     排除此文件
                   </button>
                 )}

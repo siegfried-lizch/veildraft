@@ -322,9 +322,9 @@ export function ContextDrawer({
                     </span>
                   </p>
                   <p className="mt-0.5 text-ink-800">
-                    <span className="mr-1.5 text-[12px] text-ink-500">脱敏后</span>
+                    <span className="mr-1.5 text-[12px] text-ink-500">{checked === false ? "保留原文" : "脱敏后"}</span>
                     {x}
-                    <mark className="border-b border-seal-700 px-0.5 font-mono text-[12px] text-seal-700">{y}</mark>
+                    <mark className={checked === false ? "border-b border-dashed border-ink-500 px-0.5 text-ink-900" : "border-b border-seal-700 px-0.5 font-mono text-[12px] text-seal-700"}>{y}</mark>
                     {z}
                   </p>
                 </li>

@@ -279,7 +279,7 @@ export function RetireDialog({ entity, onClose, onBlocklist }: { entity: EntityD
       tone="warn"
       footer={
         <>
-          <Button variant="primary" data-autofocus onClick={onClose}>
+          <Button data-autofocus onClick={onClose}>
             取消
           </Button>
           <Button

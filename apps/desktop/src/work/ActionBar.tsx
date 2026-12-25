@@ -3,6 +3,7 @@
 // 操作行左右分区：左侧「数值整体区」（金额 · 比率 · 定量 · 表格选列），右侧「输出操作区」（PDF · 输出到）紧挨主按钮（Ctrl+Enter）。
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { RiskTone } from "../lib/risks.ts";
+import { keyHint } from "../lib/shell.ts";
 import { Button, Icon, dialogOpen, type IconName } from "../ui/kit.tsx";
 
 const TONE: Record<RiskTone, { icon: IconName; cls: string }> = {
@@ -137,7 +138,7 @@ export function ActionBar({
         )}
         {/* 禁用的按钮收不到悬停，说明挂在外层。 */}
         <span className="shrink-0" title={primary.disabled && primary.hint ? primary.hint : undefined} data-primary-hint={(primary.disabled && primary.hint) || undefined}>
-          <Button variant="primary" size="lg" icon={primary.icon ?? "shield"} disabled={primary.disabled} busy={primary.busy} onClick={primary.onClick} title={primary.disabled && primary.hint ? primary.hint : "Ctrl+Enter"}>
+          <Button variant="primary" size="lg" icon={primary.icon ?? "shield"} disabled={primary.disabled} busy={primary.busy} onClick={primary.onClick} title={primary.disabled && primary.hint ? primary.hint : keyHint("Ctrl+Enter")}>
             {primary.label}
           </Button>
         </span>

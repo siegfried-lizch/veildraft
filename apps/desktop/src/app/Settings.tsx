@@ -85,7 +85,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
         tabIndex={-1}
         aria-label="设置与帮助"
         data-gate-overlay
-        className="absolute inset-y-0 right-0 z-50 flex w-[420px] max-w-full flex-col border-l border-ink-200 bg-white shadow-[-12px_0_32px_-16px_rgba(15,23,42,0.35)] outline-none"
+        className="absolute inset-y-0 right-0 z-50 flex w-[420px] max-w-full flex-col border-l border-ink-200 bg-white shadow-[-12px_0_32px_-16px_rgb(29_27_24/0.35)] outline-none"
       >
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-200 px-4">
           <h2 className="font-serif text-[17px] font-bold tracking-[0.04em] text-ink-900">设置与帮助</h2>
@@ -171,7 +171,7 @@ export function SettingsDrawer({ onClose }: { onClose: () => void }) {
                     </Button>
                   </p>
                 )}
-                <Button size="sm" variant="danger" disabled={!total} onClick={() => setClearing(true)}>
+                <Button size="sm" variant="dangerOutline" disabled={!total} onClick={() => setClearing(true)}>
                   清空记录{total ? `（${total} 条）` : ""}
                 </Button>
               </div>
@@ -291,7 +291,7 @@ function Help({ text }: { text: string }) {
         title={open ? undefined : text}
         onClick={() => setOpen((v) => !v)}
         onBlur={() => setOpen(false)}
-        className={`flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-sm hover:text-ink-800 focus-visible:text-ink-800 ${open ? "text-ink-800" : "text-ink-400"}`}
+        className={`flex h-6 w-6 shrink-0 cursor-help items-center justify-center rounded-sm hover:text-ink-800 focus-visible:text-ink-800 ${open ? "text-ink-800" : "text-ink-500"}`}
       >
         <Icon name="info" className="h-3.5 w-3.5" />
       </button>

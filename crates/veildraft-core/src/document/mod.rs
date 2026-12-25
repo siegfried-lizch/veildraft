@@ -341,9 +341,10 @@ enum Stage {
     Mask,
     Restore,
 }
+const MAX_INPUT_BYTES: usize = 128 * 1024 * 1024;
 impl Plan {
     fn read(input: Input<'_>, stage: Stage, record: Option<&Record>) -> Result<Self> {
-        if input.data.len() > 128 * 1024 * 1024 {
+        if input.data.len() > MAX_INPUT_BYTES {
             return Err(Error::Document);
         }
         let mut plan = Self::default();
@@ -949,6 +950,11 @@ impl Project {
 }
 
 pub(crate) fn quick_content(input: Input<'_>) -> Result<String> {
+    let data = restore::returned_data(input)?;
+    let input = Input {
+        data: &data,
+        ..input
+    };
     Ok(Plan::read(input, Stage::Inspect, None)?
         .blocks
         .into_iter()
