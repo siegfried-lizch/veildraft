@@ -48,10 +48,11 @@ struct Gate {
 enum NumberContext<'a> {
     Normal,
     Part {
+        text_nodes: &'a [TextNode],
         excluded: Option<&'a BTreeSet<usize>>,
         scaled: Option<&'a BTreeMap<usize, &'a [Range<usize>]>>,
     },
-    WordXml(&'a [WordNode]),
+    WordXml(&'a [TextNode]),
     Block {
         bare: bool,
         breaks: &'a [usize],
@@ -79,12 +80,12 @@ fn numeric_substring(s: &str, r: Range<usize>) -> bool {
                     .is_some_and(|v| v.bytes().take_while(u8::is_ascii_digit).count() == 3)))
 }
 
-// Word 正文中的短名由同一份段落视图核对。只跳过完全落在已解析节点内的命中。
-struct WordNode {
+// 正文简称按原段落或单元格核对。只跳过完全落在已解析文本节点内的命中。
+struct TextNode {
     bytes: Range<usize>,
     block: usize,
 }
-fn containing(nodes: &[WordNode], r: Range<usize>) -> Option<usize> {
+fn containing(nodes: &[TextNode], r: Range<usize>) -> Option<usize> {
     nodes
         .get(nodes.partition_point(|v| v.bytes.end <= r.start))
         .filter(|v| v.bytes.start <= r.start && r.end <= v.bytes.end)
@@ -94,8 +95,8 @@ fn containing(nodes: &[WordNode], r: Range<usize>) -> Option<usize> {
 #[derive(Clone, Copy)]
 enum Source<'a> {
     Plain,
-    Xml(&'a [WordNode]),
-    Joined(&'a [WordNode]),
+    Xml(&'a [TextNode]),
+    Joined(&'a [TextNode]),
     Run,
     Block(&'a [usize]),
 }
@@ -229,7 +230,10 @@ impl Gate {
         let mut counts = BTreeMap::<usize, usize>::new();
         let mut snippets = BTreeMap::new();
         let nodes = match numbers {
-            NumberContext::WordXml(nodes) => nodes,
+            NumberContext::WordXml(nodes)
+            | NumberContext::Part {
+                text_nodes: nodes, ..
+            } => nodes,
             _ => &[][..],
         };
         let readable = decoded.is_some() || office::xml_part(path);
@@ -365,7 +369,7 @@ impl Gate {
             let xml = std::str::from_utf8(data).map_err(|_| Error::Document)?;
             let doc = office::parse(xml)?;
             let mut joined = String::new();
-            let mut visible = Vec::<WordNode>::new();
+            let mut visible = Vec::<TextNode>::new();
             for n in doc.descendants() {
                 if n.is_text() || n.is_comment() {
                     let s = n.text().unwrap_or("");
@@ -382,7 +386,7 @@ impl Gate {
                             {
                                 last.bytes.end = joined.len();
                             } else {
-                                visible.push(WordNode {
+                                visible.push(TextNode {
                                     bytes: start..joined.len(),
                                     block,
                                 });
@@ -659,23 +663,35 @@ pub(super) fn check(
                     }
                 }
             }
-            let mut word_nodes = BTreeMap::<&str, Vec<WordNode>>::new();
-            if format == Format::Docx && gate.as_ref().is_some_and(|g| !g.public_aliases.is_empty())
-            {
+            let mut text_nodes = BTreeMap::<&str, Vec<TextNode>>::new();
+            if gate.as_ref().is_some_and(|g| !g.public_aliases.is_empty()) {
                 for (block, b) in view.blocks.iter().enumerate() {
-                    if let Some(span) = &b.xml {
-                        word_nodes.entry(&span.path).or_default().extend(
+                    if let Some(span) = &b.xml
+                        && match format {
+                            Format::Docx => {
+                                span.path.starts_with("word/")
+                                    && !span.path.starts_with("word/charts/")
+                            }
+                            Format::Pptx => span.path.starts_with("ppt/"),
+                            Format::Xlsx => {
+                                span.path == "xl/sharedstrings.xml"
+                                    || span.path.starts_with("xl/worksheets/")
+                            }
+                            _ => false,
+                        }
+                    {
+                        text_nodes.entry(&span.path).or_default().extend(
                             span.nodes
                                 .iter()
                                 .filter(|(r, _)| &b.text[r.clone()] != "\u{2011}")
-                                .map(|(_, r)| WordNode {
+                                .map(|(_, r)| TextNode {
                                     bytes: r.clone(),
                                     block,
                                 }),
                         );
                     }
                 }
-                for list in word_nodes.values_mut() {
+                for list in text_nodes.values_mut() {
                     list.sort_unstable_by_key(|r| r.bytes.start)
                 }
             }
@@ -685,15 +701,15 @@ pub(super) fn check(
                     // 结构检查看规范路径，残留同时看原始拼写和解码后保留大小写的路径。
                     let name = &physical[&path];
                     let decoded = office::relations::decode(name)?;
+                    let runs = text_nodes.get(path.as_str()).map_or(&[][..], Vec::as_slice);
                     let context = if format == Format::Docx
                         && path.starts_with("word/")
                         && !path.starts_with("word/charts/")
                     {
-                        NumberContext::WordXml(
-                            word_nodes.get(path.as_str()).map_or(&[], Vec::as_slice),
-                        )
+                        NumberContext::WordXml(runs)
                     } else {
                         NumberContext::Part {
+                            text_nodes: runs,
                             excluded: exclusions.get(&path),
                             scaled: nodes.get(&path),
                         }
