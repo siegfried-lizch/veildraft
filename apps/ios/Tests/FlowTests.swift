@@ -274,7 +274,8 @@ final class FlowTests: XCTestCase {
     let info = try XCTUnwrap(Bundle.main.infoDictionary)
     XCTAssertFalse(info.yes("LSSupportsOpeningDocumentsInPlace"))
     XCTAssertFalse(info.yes("UIFileSharingEnabled"))
-    XCTAssertTrue(info.yes("ITSAppUsesNonExemptEncryption"))
+    XCTAssertNil(info["ITSAppUsesNonExemptEncryption"])
+    XCTAssertNil(info["ITSEncryptionExportComplianceCode"])
     XCTAssertEqual(boundaries.count, 5)
     for statement in boundaries {
       XCTAssertFalse(statement.contains("安卓"))

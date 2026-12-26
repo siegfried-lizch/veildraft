@@ -19,7 +19,9 @@ def verify_info(path):
     info = plist(path)
     for key in ("LSSupportsOpeningDocumentsInPlace", "UIFileSharingEnabled"):
         assert info[key] is False
-    assert info["ITSAppUsesNonExemptEncryption"] is True
+    # Answer the export compliance questionnaire in App Store Connect for each version.
+    for key in ("ITSAppUsesNonExemptEncryption", "ITSEncryptionExportComplianceCode"):
+        assert key not in info, f"{path}: omit {key} for per-version export compliance"
     assert info["UISupportedInterfaceOrientations"] == ["UIInterfaceOrientationPortrait"]
     assert info["UIUserInterfaceStyle"] == "Light"
     assert len(set(info["CFBundleDocumentTypes"][0]["LSItemContentTypes"])) == 8
