@@ -226,10 +226,13 @@ impl LocalModel {
         let session = Session::builder()
             .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, limit.clamp(1, max_threads))))
             .and_then(|b| b.with_inter_threads(1))
-            // 连续小窗在 Apple Silicon 桌面端复用活跃工作线程，减少算子间唤醒。
-            // 移动端和未实测的平台继续休眠等待。
+            // 只在 Apple Silicon 桌面均衡档减少小算子唤醒。
+            // 精细档长文在高负载下自旋会争用 CPU，和移动端一样休眠等待。
             .and_then(|b| {
-                b.with_intra_op_spinning(cfg!(all(target_os = "macos", target_arch = "aarch64")))
+                b.with_intra_op_spinning(
+                    variant == Variant::Lite
+                        && cfg!(all(target_os = "macos", target_arch = "aarch64")),
+                )
             })
             .and_then(|b| b.with_inter_op_spinning(false))
             .and_then(|b| b.commit_from_file(model))
