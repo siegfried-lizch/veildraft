@@ -62,6 +62,7 @@ class AuditTests(unittest.TestCase):
             f"[Issues](https://github.com/{handle}/veildraft/issues)",
             f"[Privacy](https://github.com/{handle}/veildraft/blob/main/docs/PRIVACY.md)",
             f"[Support](https://github.com/{handle}/veildraft/blob/main/docs/SUPPORT.md)",
+            "[Email](mailto:veildraft@outlook.com)",
             f"https://huggingface.co/{handle}/veildraft-ner-zh",
         ]))
         self.git("add", ".")
@@ -85,6 +86,7 @@ class AuditTests(unittest.TestCase):
             public + "/issues/1", public + "/issues?ref=1",
             public + "/blob/main/docs/other.md", public + "/blob/main/docs/PRIVACY.md.bak",
             public + "/blob/main/docs/SUPPORT.md?ref=1",
+            "other@" "outlook.com", "veildraft@" "outlook.com.cn", "xveildraft@" "outlook.com",
             public + "-fork", public + "/other", public + "?ref=1",
             "https://example.org/" + handle, "http://" + public[8:],
             f"https://huggingface.co/{handle}/other", "bond-" "dog",

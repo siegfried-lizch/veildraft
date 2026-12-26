@@ -1,6 +1,6 @@
 # 素稿（VeilDraft）隐私政策
 
-本政策自公开发布之日起生效。
+**生效日期**：2026-12-26
 
 **适用产品**：素稿（VeilDraft）移动端（iOS / Android）与桌面端
 
@@ -42,6 +42,7 @@
 ## 6. 联系我们与政策更新
 如对本隐私政策有疑问，请通过下方入口联系维护者。
 - 公开仓库反馈页：[GitHub Issues](https://github.com/siegfried-lizch/veildraft/issues)
+- 公开支持邮箱：[veildraft@outlook.com](mailto:veildraft@outlook.com)
 - **请勿在任何公开 Issue、邮件或反馈中附带真实业务文档、敏感原文、未脱敏截图或还原钥匙（`.vdkey`）。**
 
 你主动打开隐私政策、支持页或反馈入口时，系统会在应用外打开 GitHub 页面。GitHub 可能会使用 Cookie，素稿未在页面中嵌入统计、广告或追踪脚本。

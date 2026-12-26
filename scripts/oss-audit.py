@@ -33,6 +33,7 @@ EMAIL = re.compile(r"[\w.+%-]+@[\w.-]+\.[a-z]{2,}\b", re.I | re.ASCII)
 PUBLIC = re.compile(r"@(?:[\w.-]+\.invalid|example\.(?:com|org|net)|veildraft\.local)$", re.I)
 OWNER = "sieg" "fried-lizch"
 OWNER_EMAIL = f"362681414+{OWNER}@users.noreply.github.com"
+SUPPORT_EMAIL = "veildraft@outlook.com"
 RELEASE_IDENTITIES = (
     f"https://github.com/{OWNER}/veildraft/releases",
     f"https://github.com/{OWNER}/veildraft/issues",
@@ -56,7 +57,7 @@ scanned = set()
 
 
 def public_address(address):
-    return address == OWNER_EMAIL or PUBLIC.search(address)
+    return address in (OWNER_EMAIL, SUPPORT_EMAIL) or PUBLIC.search(address)
 
 
 def git(*args):

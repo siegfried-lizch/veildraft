@@ -40,5 +40,6 @@
 
 ## 4. 问题反馈与源码地址
 - 提交 Bug 或建议：[GitHub Issues](https://github.com/siegfried-lizch/veildraft/issues)
+- 公开支持邮箱：[veildraft@outlook.com](mailto:veildraft@outlook.com)
 - 公开源码与发行页：[VeilDraft](https://github.com/siegfried-lizch/veildraft)
 - 反馈模板建议写明：手机型号与系统版本、素稿版本号、识别模式（纯规则 / 均衡识别）、纯合成样例的复现步骤。
