@@ -547,12 +547,11 @@ fn wrapped(text: &str, hits: &mut Vec<Hit>) {
     }
 }
 
-pub(super) fn organizations(text: &str) -> Vec<Hit> {
+pub(super) fn organizations(text: &str, compact: Option<&super::Compact>) -> Vec<Hit> {
     let mut hits = unwrapped(text);
     wrapped(text, &mut hits);
     // 保留行列分隔语义，再补充被空白或不可见字符拆开的公司名。
-    if text.chars().any(crate::model::ignored) {
-        let view = super::Compact::new(text);
+    if let Some(view) = compact {
         for h in view.project(unwrapped(&view.text)) {
             let raw = &text[h.start..h.end];
             // 空行、释义表分隔符和字段标题是结构边界，不可吞入前一个字段。
@@ -595,6 +594,26 @@ pub(super) fn organizations(text: &str) -> Vec<Hit> {
             && !DOCUMENT_NO.is_match(&text[h.end..])
     });
     super::longest(hits, text)
+}
+
+// “所”也可能是律所的简称，须由全称中的字号佐证。
+pub(super) fn private_alias(full: &str, word: &str) -> bool {
+    !super::common_term(word)
+        && !NATIONAL.is_match(word)
+        && !ANCHOR
+            .captures_iter(word)
+            .any(|m| m.name("public").is_some())
+        && (!public_alias(word)
+            || (full.ends_with("事务所")
+                && word.ends_with('所')
+                && word
+                    .strip_suffix('所')
+                    .is_some_and(|stem| stem.chars().count() >= 2 && full.contains(stem))))
+}
+
+fn field_start(text: &str, pos: usize) -> bool {
+    let prefix = text[..pos].trim_end_matches(' ');
+    prefix.is_empty() || prefix.ends_with(['。', ';', ',', '|', '\t', '\n'])
 }
 
 fn unwrapped(text: &str) -> Vec<Hit> {
@@ -738,6 +757,33 @@ fn unwrapped(text: &str) -> Vec<Hit> {
             end += branch_end(tail);
         }
         hits.push(Hit::new(m.start()..end, "public"));
+    }
+    // 省略法人后缀的发行主体，须有字段、行业词和同字号的引号定义共同佐证。
+    static ISSUER: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            r"(?:发行人|担保人|控股股东|标的公司) *: *(([一-龥]{2,6}?)",
+            r"(?:城市建设投资集团|建设投资集团|城市发展集团|城投集团|城投|智能科技|科技集团|智能制造|电子科技))"
+        ))
+    });
+    for c in ISSUER.captures_iter(text) {
+        let full = c.get(1).unwrap();
+        let stem = &c[2];
+        let Some(def) = super::definitions::QUOTED.captures(&text[full.end()..]) else {
+            continue;
+        };
+        let alias = def[2].trim_matches(['“', '”', '"']);
+        if field_start(text, c.get(0).unwrap().start())
+            && alias.starts_with(stem)
+            && alias != full.as_str()
+            && alias.chars().count() >= 3
+            && !generic(stem)
+            && !super::common_term(stem)
+            && !NATIONAL.is_match(stem)
+            && !ANCHOR.is_match(stem)
+            && private_alias(full.as_str(), alias)
+        {
+            hits.push(Hit::new(full.range(), "org"));
+        }
     }
     for c in INVESTEE.captures_iter(text) {
         let m = c.get(1).unwrap();
@@ -901,6 +947,42 @@ pub(super) fn people(text: &str, hits: &mut Vec<Hit>) -> Vec<Hit> {
         }
     }
 
+    // 不把“股东”之类的混合主体字段当作人名。限独立字段、完整姓名和明确姓氏。
+    static SIGNATORY: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?m)(保荐代表人|签字会计师|签字律师|自然人股东|实际控制人姓名|实际控制人) *[:|\t] *([一-龥]{3,4})(?:[。;,|\t\r]|$)",
+        )
+    });
+    for cap in SIGNATORY.captures_iter(text) {
+        let m = cap.get(2).unwrap();
+        let word = m.as_str();
+        if field_start(text, cap.get(0).unwrap().start())
+            && looks_like_name(word)
+            && person_word(word)
+            && (word.chars().count() == 3 || compound_name(word))
+            && !TITLE.is_match(word)
+            && !NATIONAL.is_match(word)
+            && !ANCHOR.is_match(word)
+            && !public_alias(word)
+            && !super::region::inside_place(word, 0)
+            && !matches!(
+                word,
+                "高质量"
+                    | "高水平"
+                    | "高标准"
+                    | "高管层"
+                    | "自然人"
+                    | "合伙人"
+                    | "无变化"
+                    | "不适用"
+            )
+        {
+            // 实际控制人也可能是机构，裸字段只提供核对提示。
+            let mut hit = Hit::new(m.range(), "person");
+            hit.review = &cap[1] == "实际控制人";
+            hits.push(hit);
+        }
+    }
     for cap in ROSTER.captures_iter(text) {
         let list = cap.get(1).unwrap();
         let mut start = list.start();

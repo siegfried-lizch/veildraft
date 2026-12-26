@@ -357,10 +357,7 @@ fn missing_pdfium_never_falls_back() {
 #[cfg(feature = "pdf")]
 fn pdfium_text_and_pixels() {
     use lopdf::Document;
-    bind_pdfium(std::path::Path::new(
-        &std::env::var_os("VEILDRAFT_TEST_PDFIUM").unwrap(),
-    ))
-    .unwrap();
+    init_pdfium();
     let mut p = project();
     p.add(EntityKind::Sensitive, "TESTQ7".into(), vec![])
         .unwrap();
@@ -1669,4 +1666,18 @@ fn amount_digit_is_not_a_workbook_wide_text_rule() {
             "所选列、带单位金额、公式常量和缓存中的漏替必须阻断"
         );
     }
+}
+
+#[path = "document/adversarial.rs"]
+mod adversarial;
+
+#[cfg(feature = "pdf")]
+fn init_pdfium() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        bind_pdfium(std::path::Path::new(
+            &std::env::var_os("VEILDRAFT_TEST_PDFIUM").unwrap(),
+        ))
+        .unwrap();
+    });
 }

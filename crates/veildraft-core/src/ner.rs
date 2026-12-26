@@ -32,6 +32,14 @@ pub struct Hit {
     pub review: bool,
 }
 
+/// 原文字形边界，含末尾。模型只需校验回切端点，无需构造规范化字符串。
+pub fn grapheme_boundaries(input: &str) -> impl Iterator<Item = usize> {
+    input
+        .grapheme_indices(true)
+        .map(|(i, _)| i)
+        .chain(std::iter::once(input.len()))
+}
+
 /// L0 规范化与原文偏移表。只有完整字形的起止位置可回切。
 pub fn normalize(input: &str) -> (String, Vec<Option<usize>>) {
     let mut original = Vec::with_capacity(input.len() + 1);
@@ -48,7 +56,14 @@ fn fold(input: &str, mut edge: impl FnMut(usize, &str, Range<usize>)) -> String 
     let mut text = String::with_capacity(input.len());
     for (at, cluster) in input.grapheme_indices(true) {
         let start = text.len();
-        text.extend(cluster.nfkc());
+        // 单个基本汉字和 ASCII 已是 NFKC。组合字形仍须整体归一化。
+        if cluster.is_ascii()
+            || (cluster.len() == 3 && ('一'..='鿿').contains(&cluster.chars().next().unwrap()))
+        {
+            text.push_str(cluster);
+        } else {
+            text.extend(cluster.nfkc());
+        }
         edge(start, &text[start..], at..at + cluster.len());
     }
     text
@@ -118,9 +133,12 @@ pub struct Detection {
 
 impl Detection {
     fn filter_project(&mut self, input: &str, retired: &BTreeSet<String>) {
-        self.hits.retain(|h| {
-            h.kind != "literal" && !retired.contains(&normalized(&input[h.start..h.end]))
-        });
+        self.hits.retain(|h| h.kind != "literal");
+        if retired.is_empty() {
+            return;
+        }
+        self.hits
+            .retain(|h| !retired.contains(&normalized(&input[h.start..h.end])));
         self.bindings.retain(|b| {
             !retired.contains(&normalized(&input[b.full.clone()]))
                 && !retired.contains(&normalized(&input[b.alias.clone()]))
@@ -254,7 +272,8 @@ fn longest(mut hits: Vec<Hit>, input: &str) -> Vec<Hit> {
 /// 规范化字节区间映回来源，两端分别取紧邻的实字符，避免吞掉词外空白。
 pub(crate) struct Compact {
     pub text: String,
-    pub offsets: Vec<usize>,
+    // 每段被忽略字符之后的紧凑位置和累计删除字节数。
+    gaps: Vec<(usize, usize)>,
 }
 pub fn matching_ranges(text: &str, word: &str) -> Vec<Range<usize>> {
     let key = normalized(word);
@@ -268,8 +287,8 @@ pub fn matching_ranges(text: &str, word: &str) -> Vec<Range<usize>> {
         .match_indices(&key)
         .filter_map(|(at, _)| {
             Some(
-                map.original(view.offsets[at])?
-                    ..map.original(view.offsets[at + key.len() - 1] + 1)?,
+                map.original(view.original(at))?
+                    ..map.original(view.original(at + key.len() - 1) + 1)?,
             )
         })
         .collect()
@@ -277,26 +296,59 @@ pub fn matching_ranges(text: &str, word: &str) -> Vec<Range<usize>> {
 impl Compact {
     pub(crate) fn new(text: &str) -> Self {
         let mut out = Self {
-            text: String::new(),
-            offsets: vec![],
+            text: String::with_capacity(text.len()),
+            gaps: vec![],
         };
-        for (i, c) in text
-            .char_indices()
-            .filter(|(_, c)| !crate::model::ignored(*c))
-        {
-            out.text.push(c);
-            out.offsets.extend(i..i + c.len_utf8());
+        let mut start = 0;
+        for (i, gap) in text.match_indices(crate::model::ignored) {
+            if i > start {
+                out.text.push_str(&text[start..i]);
+            }
+            start = i + gap.len();
+            let at = out.text.len();
+            if let Some((pos, skipped)) = out.gaps.last_mut()
+                && *pos == at
+            {
+                *skipped = start - at;
+            } else {
+                out.gaps.push((at, start - at));
+            }
         }
+        out.text.push_str(&text[start..]);
         out
+    }
+    pub(crate) fn original(&self, byte: usize) -> usize {
+        let i = self.gaps.partition_point(|&(at, _)| at <= byte);
+        if i == 0 {
+            byte
+        } else {
+            byte + self.gaps[i - 1].1
+        }
     }
     fn project(&self, mut hits: Vec<Hit>) -> Vec<Hit> {
         for h in &mut hits {
-            h.start = self.offsets[h.start];
-            h.end = self.offsets[h.end - 1] + 1;
+            h.start = self.original(h.start);
+            h.end = self.original(h.end - 1) + 1;
         }
         hits
     }
 }
+// 仅对明确的机构简称判断紧随其后的公共机构全称尾部。不能对同名的独立词全局放行。
+pub(crate) fn public_suffixes(alias: &str) -> &'static [&'static str] {
+    match alias {
+        "中国银行" => &["业监督管理委员会", "保险监督管理委员会"],
+        "中国证券" => &["监督管理委员会", "业协会", "投资基金业协会", "交易所"],
+        _ if alias.chars().count() >= 4
+            && ["证券", "期货", "产权", "金融资产", "股权", "黄金"]
+                .iter()
+                .any(|s| alias.ends_with(s)) =>
+        {
+            &["交易所"]
+        }
+        _ => &[],
+    }
+}
+
 #[derive(Default)]
 struct Dictionary {
     entries: Vec<(String, (&'static str, bool))>,
@@ -336,15 +388,11 @@ impl Dictionary {
         }
     }
 
-    fn search(&self, text: &str) -> Vec<Hit> {
-        if self.entries.is_empty() {
-            return vec![];
+    fn search(&self, text: &str, compact: Option<&Compact>) -> Vec<Hit> {
+        match compact {
+            Some(view) => view.project(self.lookup(&view.text)),
+            None => self.lookup(text),
         }
-        if !text.contains(crate::model::ignored) {
-            return self.lookup(text);
-        }
-        let compact = Compact::new(text);
-        compact.project(self.lookup(&compact.text))
     }
     fn lookup(&self, text: &str) -> Vec<Hit> {
         if self.entries.is_empty() {
@@ -375,6 +423,13 @@ impl Dictionary {
                 }
             }
         }
+        // 与词典相同的紧凑视图也能识别公共名称内部的排版空格。
+        hits.retain(|h| {
+            h.kind != "alias"
+                || !public_suffixes(&text[h.start..h.end])
+                    .iter()
+                    .any(|suffix| text[h.end..].starts_with(suffix))
+        });
         hits
     }
 }
@@ -430,6 +485,9 @@ fn analyze(
 ) -> Detection {
     let map = Projection::new(input);
     let text = map.text.as_str();
+    let compact = ((detect || !dictionary.entries.is_empty())
+        && text.contains(crate::model::ignored))
+    .then(|| Compact::new(text));
     let mut candidates = vec![];
     let mut bindings = vec![];
     let mut weak_people = BTreeSet::new();
@@ -444,7 +502,7 @@ fn analyze(
         }
         structured::scan(text, &mut candidates);
         address::scan(text, &mut candidates);
-        let (public, orgs): (Vec<_>, Vec<_>) = names::organizations(text)
+        let (public, orgs): (Vec<_>, Vec<_>) = names::organizations(text, compact.as_ref())
             .into_iter()
             .partition(|h| h.kind == "public");
         // 公共机构的定义简称也默认保留，不能经普通别称绑定自动登记。
@@ -528,7 +586,7 @@ fn analyze(
         .find_iter(text)
         .map(|m| Hit::new(m.range(), "literal"))
         .collect();
-    hits.extend(dictionary.search(text));
+    hits.extend(dictionary.search(text, compact.as_ref()));
     // 本段定义仅在本段生效，已登记词的类型和确认状态始终优先。
     if !words.is_empty() {
         words.retain(|word, _| {
@@ -537,7 +595,7 @@ fn analyze(
                 .binary_search_by(|(key, _)| key.cmp(word))
                 .is_err()
         });
-        hits.extend(Dictionary::compile(words).search(text));
+        hits.extend(Dictionary::compile(words).search(text, compact.as_ref()));
     }
     let mut rule_orgs = BTreeSet::new();
     let mut projected_weak = BTreeSet::new();
@@ -829,6 +887,19 @@ mod tests {
 
     fn check_projection(s: &str) {
         let (text, expected) = normalize(s);
+        let reference: String = s.graphemes(true).flat_map(|g| g.nfkc()).collect();
+        assert_eq!(text, reference);
+        assert!(grapheme_boundaries(s).eq(expected.iter().flatten().copied()));
+        let compact = Compact::new(s);
+        let bytes = s
+            .char_indices()
+            .filter(|(_, c)| !crate::model::ignored(*c))
+            .flat_map(|(i, c)| i..i + c.len_utf8());
+        assert!(
+            (0..compact.text.len())
+                .map(|i| compact.original(i))
+                .eq(bytes)
+        );
         let map = Projection::new(s);
         assert_eq!(map.text, text);
         for (i, at) in expected.iter().enumerate() {
@@ -857,6 +928,8 @@ mod tests {
         for s in [
             "",
             "标准段落。",
+            " 甲 \t 乙\u{200b}\u{200c}丙 \r\n  ",
+            "  \u{200b}\t ",
             "甲㍿乙ＡＢＣa\u{301}👩‍👧\r\n㌀丁",
             "⒈㏎℉🧑🏽‍💻半角ｶﾞ",
         ] {

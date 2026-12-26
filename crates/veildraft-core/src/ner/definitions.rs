@@ -120,12 +120,33 @@ fn bind(text: &str, full: &Hit, cell: regex::Match<'_>, offset: usize, out: &mut
     }
 }
 
+// 一层嵌套只接受紧邻全称的显式引号定义，两个名称分别回投到同一个全称。
+pub(super) static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r#"^ *\( *(以下称|下文简称|以下简称|下称|简称) *(“[一-龥]{2,16}”|"[一-龥]{2,16}")"#,
+        r#"(?: *\( *(?:简称|下称|又称) *(“[一-龥]{2,16}”|"[一-龥]{2,16}") *\))? *\)"#
+    ))
+});
+
 pub(super) fn parse(text: &str, orgs: &[Hit]) -> Vec<Binding> {
     let mut out = vec![];
     let mut starts = BTreeMap::new();
     for org in orgs {
         starts.insert(org.start, org);
         let mut end = org.end;
+        if let Some(c) = QUOTED.captures(&text[end..])
+            && (c.get(3).is_some() || matches!(&c[1], "以下称" | "下文简称"))
+        {
+            for term in c.iter().skip(2).flatten() {
+                let word = term.as_str().trim_matches(['“', '”', '"']);
+                if org.kind == "public"
+                    || super::names::private_alias(&text[org.start..org.end], word)
+                {
+                    bind(text, org, term, end, &mut out);
+                }
+            }
+            end += c.get(0).unwrap().end();
+        }
         while let Some(c) = DEFINITION.captures(&text[end..]) {
             bind(
                 text,

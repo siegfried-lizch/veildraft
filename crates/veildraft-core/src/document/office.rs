@@ -1034,7 +1034,7 @@ fn groups(
                 if adjacent
                     && index == 1
                     && path.starts_with("word/")
-                    && ["(以下简称", "(下称", "(简称"]
+                    && ["(以下简称", "(以下称", "(下文简称", "(下称", "(简称"]
                         .iter()
                         .any(|s| normalized(&block.text).starts_with(s))
                     && let Some(prev) = blocks.last_mut()

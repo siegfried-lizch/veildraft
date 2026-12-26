@@ -313,7 +313,7 @@ fn render<'a>(
             .find_iter(&compact.text)
             .filter_map(|m| {
                 let span =
-                    map[*compact.offsets.get(m.start())?]?..map[compact.offsets[m.end() - 1] + 1]?;
+                    map[compact.original(m.start())]?..map[compact.original(m.end() - 1) + 1]?;
                 let (tag, state) = styles[m.pattern().as_usize()];
                 let Range { start, end } = cur.range(text, span.clone());
                 Some(Highlight {

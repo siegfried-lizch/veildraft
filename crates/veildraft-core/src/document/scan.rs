@@ -39,6 +39,7 @@ struct Gate {
     raw_ids: Vec<usize>,
     items: Vec<(String, Option<Id>, String)>,
     regions: BTreeSet<usize>,
+    public_suffixes: BTreeMap<usize, &'static [&'static str]>,
     numbers: BTreeSet<usize>,
     bare: BTreeSet<usize>,
     hits: Vec<Leak>,
@@ -75,6 +76,22 @@ fn numeric_substring(s: &str, r: Range<usize>) -> bool {
                     .is_some_and(|v| v.bytes().take_while(u8::is_ascii_digit).count() == 3)))
 }
 
+// 与 normalized 使用同一字节坐标。仅当公共机构前缀命中时才记录被折叠掉的
+// 字段分隔，防止简称内部的换行或制表符被误当作普通排版空格。
+fn field_breaks(text: &str) -> Vec<usize> {
+    use unicode_normalization::UnicodeNormalization;
+    let mut points = vec![];
+    let mut at = 0;
+    for c in text.nfkc() {
+        if !crate::model::ignored(c) {
+            at += c.len_utf8();
+        } else if c != ' ' && points.last() != Some(&at) {
+            points.push(at);
+        }
+    }
+    points
+}
+
 impl Gate {
     fn build(
         project: &Project,
@@ -87,16 +104,23 @@ impl Gate {
         let mut raw = vec![];
         let mut raw_ids = vec![];
         let mut regions = BTreeSet::new();
+        let mut public_suffixes = BTreeMap::new();
         let mut numbers = BTreeSet::new();
         let mut bare = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let mut add = |word: &str, tag: String, id: Option<Id>, region: bool| {
+        let mut add = |word: &str, tag: String, id: Option<Id>, region: bool, short: bool| {
             let value = normalized(word);
             if value.is_empty() || !seen.insert((value.clone(), id)) {
                 return;
             }
             let i = items.len();
             items.push((tag, id, word.to_owned()));
+            if short {
+                let suffixes = crate::ner::public_suffixes(&value);
+                if !suffixes.is_empty() {
+                    public_suffixes.insert(i, suffixes);
+                }
+            }
             if region {
                 regions.insert(i);
             }
@@ -138,12 +162,19 @@ impl Gate {
                         Some(e.id),
                         e.kind == crate::model::Kind::Region
                             && !project.rules().blocked(&a.original),
+                        a.form == crate::model::Form::Short
+                            && matches!(
+                                e.kind,
+                                crate::model::Kind::Company | crate::model::Kind::Organization
+                            )
+                            && !e.from_blocklist()
+                            && !project.rules().blocked(&a.original),
                     );
                 }
             }
         }
         for n in batches.iter().flat_map(|b| &b.indicators) {
-            add(&n.original, n.exported.clone(), None, false);
+            add(&n.original, n.exported.clone(), None, false, false);
         }
         for a in batches.iter().flat_map(|b| &b.amounts) {
             if a.mode != AmountMode::Pass && a.original != a.exported {
@@ -156,6 +187,7 @@ impl Gate {
                     },
                     None,
                     false,
+                    false,
                 );
             }
         }
@@ -167,6 +199,7 @@ impl Gate {
             words: AhoCorasick::new(patterns).map_err(|_| Error::Document)?,
             raw_ids,
             regions,
+            public_suffixes,
             items,
             numbers,
             bare,
@@ -189,6 +222,19 @@ impl Gate {
         let mut snippets = BTreeMap::new();
         for m in self.raw.find_overlapping_iter(data) {
             let id = self.raw_ids[m.pattern().as_usize()];
+            // 只承认明文中带完整后缀的公共机构。同词的独立残留、二进制片段仍然拦截。
+            if (decoded.is_some() || office::xml_part(path))
+                && let Some(suffixes) = self.public_suffixes.get(&id)
+                && &data[m.range()] == self.items[id].2.as_bytes()
+                // 仅允许普通排版空格。制表、换行有可能是真正的列或记录边界。
+                && suffixes.iter().any(|suffix| {
+                    let tail = &data[m.end()..];
+                    let spaces = tail.iter().take_while(|&&b| b == b' ').count();
+                    tail[spaces..].starts_with(suffix.as_bytes())
+                })
+            {
+                continue;
+            }
             // 可读 XML 和正文中的地区用解码后的区间核对。二进制内的命中仍拦截。
             if self.regions.contains(&id)
                 && (office::xml_part(path) || decoded.is_some() || path == "ZIP")
@@ -202,6 +248,7 @@ impl Gate {
                 let s = normalized(raw);
                 let scaled = normalized_ranges(raw, &s, spans);
                 let mut protected = None;
+                let mut breaks = None;
                 let mut tokens = crate::ner::PLACEHOLDER.find_iter(&s).peekable();
                 let mut local = BTreeMap::new();
                 for m in self.words.find_overlapping_iter(&s) {
@@ -219,6 +266,22 @@ impl Gate {
                                 .get(scaled.partition_point(|r| r.end <= m.start()))
                                 .is_some_and(|r| r.start <= m.start() && m.end() <= r.end)
                             || numeric_substring(&s, m.range()))
+                    {
+                        continue;
+                    }
+                    if (decoded.is_some() || office::xml_part(path))
+                        && self.public_suffixes.get(&id).is_some_and(|suffixes| {
+                            suffixes.iter().any(|suffix| {
+                                if !s[m.end()..].starts_with(suffix) {
+                                    return false;
+                                }
+                                let points = breaks.get_or_insert_with(|| field_breaks(raw));
+                                let i = points.partition_point(|&pos| pos <= m.start());
+                                points
+                                    .get(i)
+                                    .is_none_or(|&pos| pos >= m.end() + suffix.len())
+                            })
+                        })
                     {
                         continue;
                     }

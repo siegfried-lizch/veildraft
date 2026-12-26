@@ -14,7 +14,7 @@ use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer};
 use veildraft_core::{
     Error, Result,
     model::Kind,
-    ner::{EntityModel, Hit, Prediction, ReviewHint, Suggestion, normalize},
+    ner::{EntityModel, Hit, Prediction, ReviewHint, Suggestion, grapheme_boundaries},
 };
 
 #[cfg(not(target_os = "ios"))]
@@ -226,7 +226,11 @@ impl LocalModel {
         let session = Session::builder()
             .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, limit.clamp(1, max_threads))))
             .and_then(|b| b.with_inter_threads(1))
-            .and_then(|b| b.with_intra_op_spinning(false))
+            // 连续小窗在 Apple Silicon 桌面端复用活跃工作线程，减少算子间唤醒。
+            // 移动端和未实测的平台继续休眠等待。
+            .and_then(|b| {
+                b.with_intra_op_spinning(cfg!(all(target_os = "macos", target_arch = "aarch64")))
+            })
             .and_then(|b| b.with_inter_op_spinning(false))
             .and_then(|b| b.commit_from_file(model))
             .map_err(|_| Error::Invalid)?;
@@ -299,7 +303,7 @@ fn decode(offsets: &[(usize, usize)], scores: &[f32]) -> Result<Vec<Prediction>>
     for k in (2..N).step_by(2) {
         prev[k] = f32::NEG_INFINITY;
     }
-    let mut back = vec![];
+    let mut back = Vec::with_capacity(tokens.len() - 1);
     for (_, row) in &tokens[1..] {
         let mut from = [best(&prev); N];
         for k in (2..N).step_by(2) {
@@ -309,7 +313,8 @@ fn decode(offsets: &[(usize, usize)], scores: &[f32]) -> Result<Vec<Prediction>>
         back.push(from);
     }
     let mut tag = best(&prev);
-    let mut path = vec![tag];
+    let mut path = Vec::with_capacity(tokens.len());
+    path.push(tag);
     for from in back.iter().rev() {
         tag = from[tag];
         path.push(tag);
@@ -388,24 +393,30 @@ fn scan(
     input: &str,
     mut infer: impl FnMut(&str) -> Result<Vec<Prediction>>,
 ) -> Result<Vec<Prediction>> {
-    let (_, map) = normalize(input);
-    let boundaries: Vec<_> = map.into_iter().flatten().collect();
-    let mut offsets: Vec<_> = input.char_indices().map(|(i, _)| i).collect();
-    offsets.push(input.len());
+    // 窗口按字符移动，预测端点按全文字形校验。跨窗的组合字形不能在窗口内重新分段。
+    let mut edges = grapheme_boundaries(input).peekable();
+    let mut boundaries = Vec::with_capacity(WINDOW + 1);
     let mut found = BTreeMap::<_, f32>::new();
-    for start in (0..offsets.len() - 1).step_by(STEP) {
-        if start > 0 && start.is_multiple_of(STEP * 8) {
+    for (index, (pos, _)) in input.char_indices().step_by(STEP).enumerate() {
+        if index > 0 && index.is_multiple_of(8) {
             std::thread::yield_now();
         }
-        let end = (start + WINDOW).min(offsets.len() - 1);
-        let pos = offsets[start];
-        let part = &input[pos..offsets[end]];
+        let rest = &input[pos..];
+        let len = rest
+            .char_indices()
+            .nth(WINDOW)
+            .map_or(rest.len(), |(i, _)| i);
+        let part = &rest[..len];
+        boundaries.retain(|&at| at >= pos);
+        while let Some(at) = edges.next_if(|&at| at <= pos + len) {
+            boundaries.push(at);
+        }
         for p in infer(part)? {
             let (a, b) = (p.range.start, p.range.end);
             let word = part.get(a..b).ok_or(Error::Invalid)?;
             if word.trim().is_empty()
-                || (a == 0 && start != 0)
-                || (b == part.len() && offsets[end] != input.len())
+                || (a == 0 && pos != 0)
+                || (b == part.len() && pos + len != input.len())
                 || boundaries.binary_search(&(pos + a)).is_err()
                 || boundaries.binary_search(&(pos + b)).is_err()
             {
@@ -416,7 +427,7 @@ fn scan(
                 .and_modify(|v| *v = v.max(p.score))
                 .or_insert(p.score);
         }
-        if offsets[end] == input.len() {
+        if pos + len == input.len() {
             break;
         }
     }
@@ -528,6 +539,70 @@ mod tests {
             assert!(hints(1., &anchors).is_empty());
         }
     }
+    #[test]
+    fn ordinary_quality_phrases_are_not_person_hints() {
+        for variant in [Variant::Lite, Variant::Large] {
+            for word in ["高质量", "高标准", "高水平"] {
+                let raw = Prediction {
+                    range: 0..word.len(),
+                    label: "person",
+                    score: 1.0,
+                };
+                assert!(variant.review(word, &[], vec![raw]).unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn window_edges_preserve_whole_clusters_and_cancellation() {
+        for n in [0, 1, 99, 100, 123, 124, 125, 224, 225, 1024] {
+            let text = "甲".repeat(n);
+            let mut seen = vec![];
+            scan(&text, |part| {
+                seen.push(part.chars().count());
+                Ok(vec![])
+            })
+            .unwrap();
+            let mut want = vec![];
+            for start in (0..n).step_by(STEP) {
+                want.push((n - start).min(WINDOW));
+                if start + WINDOW >= n {
+                    break;
+                }
+            }
+            assert_eq!(seen, want);
+        }
+        let input = format!("{}a\u{301}{}", "甲".repeat(99), "乙".repeat(150));
+        let found = scan(&input, |part| {
+            Ok(part
+                .match_indices('a')
+                .map(|(i, _)| Prediction {
+                    range: i..i + 1,
+                    label: "person",
+                    score: 1.0,
+                })
+                .collect())
+        })
+        .unwrap();
+        assert!(found.is_empty());
+        let mut calls = 0;
+        assert!(
+            scan(&input, |_| {
+                calls += 1;
+                if calls == 2 {
+                    return Err(Error::Invalid);
+                }
+                Ok(vec![Prediction {
+                    range: 0..3,
+                    label: "org",
+                    score: 1.0,
+                }])
+            })
+            .is_err()
+        );
+        assert_eq!(calls, 2);
+    }
+
     proptest! {
         #[test]
         fn overlapping_windows_original_offsets(n in 0..360usize, lead in "[ＡＺ１２😀𠀀]{0,18}"){

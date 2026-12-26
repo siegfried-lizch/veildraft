@@ -169,6 +169,9 @@ impl GlobalRules {
     }
 
     pub fn blocked(&self, term: &str) -> bool {
+        if self.block.is_empty() {
+            return false;
+        }
         let key = normalized(term);
         self.block.iter().any(|s| normalized(s) == key)
     }

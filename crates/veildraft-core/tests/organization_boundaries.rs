@@ -310,3 +310,145 @@ fn model_must_respect_graphemes_project_and_rule_spans() {
         ],
     );
 }
+
+#[test]
+fn equity_fields_require_names_and_leave_ambiguous_control_for_review() {
+    let text = "签字律师：林若弦；自然人股东：顾云澈。实际控制人：江栖禾。";
+    check(
+        text,
+        &[
+            ("林若弦", "person"),
+            ("顾云澈", "person"),
+            ("江栖禾", "person"),
+        ],
+    );
+    assert!(recognize(text)[2].review);
+    for text in [
+        "保荐代表人：高质量。",
+        "签字会计师：董事会。",
+        "实际控制人：待确认。",
+        "保荐代表人：林若弦未签字。",
+        "股东：顾云澈。",
+        "未指定签字律师：林若弦。",
+        "发行人：某地城投集团。",
+        "发行人：地方建设投资集团（以下简称“地方城投”）。",
+        "发行人：星涧城市建设投资集团（以下简称“另一城投”）。",
+    ] {
+        check(text, &[]);
+    }
+}
+
+#[test]
+fn explicit_aliases_do_not_override_public_or_bind_a_collection() {
+    let p = Project::new("合成释义".into()).unwrap();
+    for text in [
+        "岚涧智能科技有限公司（下文简称“中国证监会”）。中国证监会。",
+        "岚涧智能科技有限公司（以下称“国务院”）。国务院。",
+        "岚涧智能科技有限公司（以下简称“岚涧科技”（又称“上交所”））。上交所。",
+        "岚涧智能科技有限公司（以下合称“岚涧科技”）。岚涧科技。",
+    ] {
+        let d = p.detect(text);
+        assert!(
+            d.bindings
+                .iter()
+                .all(|b| &text[b.alias.clone()] == "岚涧科技" && text.contains("又称"))
+        );
+        for h in &d.hits {
+            if matches!(&text[h.start..h.end], "中国证监会" | "国务院" | "上交所") {
+                assert_eq!(h.kind, "public");
+            }
+        }
+    }
+    let text = "标的公司：岚涧智能科技（下文简称“岚涧科技”）。岚涧科技。";
+    check(
+        text,
+        &[
+            ("岚涧智能科技", "org"),
+            ("岚涧科技", "alias"),
+            ("岚涧科技", "alias"),
+        ],
+    );
+}
+
+#[test]
+fn quoted_private_names_and_exchange_titles_survive_roundtrip() {
+    for (text, masked, kept) in [
+        (
+            "雾涧证券有限责任公司（下文简称“雾涧证券”）。《雾涧证券交易所上市规则》",
+            "雾涧证券有限责任公司",
+            "《雾涧证券交易所上市规则》",
+        ),
+        (
+            "星涧证券股份有限公司（下文简称“星涧证券”）。星涧证券拟承销。",
+            "星涧证券",
+            "拟承销。",
+        ),
+        (
+            "星涧市栖桥律师事务所（下文简称“栖桥所”）。栖桥所签字。",
+            "栖桥所",
+            "签字。",
+        ),
+        (
+            "发行人：雾涧城市建设投资集团（以下简称“雾涧城投”（简称“雾涧投”））。雾涧城投和雾涧投发行债券。",
+            "雾涧",
+            "发行债券。",
+        ),
+    ] {
+        let mut p = Project::new("合成回传".into()).unwrap();
+        let out = p.text_mask_inline(text, &Options::default(), true).unwrap();
+        let visible = std::str::from_utf8(&out.data).unwrap();
+        assert!(
+            !visible.contains(masked) && visible.contains(kept),
+            "{visible}"
+        );
+        assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+    }
+}
+
+#[test]
+fn alias_in_regulatory_title_is_not_an_independent_occurrence() {
+    use veildraft_core::document::Format;
+    for (alias, agency) in [
+        ("上海证券", "上海证券交易所"),
+        ("中国银行", "中国银行保险监督管理委员会"),
+        ("中国银行", "中国银行业监督管理委员会"),
+        ("中国证券", "中国证券监督管理委员会"),
+        ("上海证券", "上海证券 交易所"),
+        ("上海证券", "上海 证券交易所"),
+    ] {
+        let text =
+            format!("合成星涧投资有限公司（下文简称“{alias}”）。{alias}拟承销。《{agency}公告》");
+        let mut p = Project::new("合成公告".into()).unwrap();
+        let out = p
+            .text_mask_inline(&text, &Options::default(), true)
+            .unwrap();
+        let visible = std::str::from_utf8(&out.data).unwrap();
+        assert_eq!(
+            visible.replace(' ', "").matches(alias).count(),
+            1,
+            "{visible}"
+        );
+        assert!(visible.contains(&format!("《{agency}公告》")));
+        assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+        if alias == "上海证券" {
+            for sep in ["\n", "\t"] {
+                for broken in [
+                    format!("{alias}{sep}交易所公告"),
+                    format!("上海{sep}证券交易所公告"),
+                ] {
+                    assert!(
+                        !p.doc_scan_residue(Format::Txt, broken.as_bytes())
+                            .unwrap()
+                            .is_empty()
+                    );
+                }
+            }
+        }
+        let leaked = format!("{visible}。{alias}。");
+        assert!(
+            !p.doc_scan_residue(Format::Txt, leaked.as_bytes())
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

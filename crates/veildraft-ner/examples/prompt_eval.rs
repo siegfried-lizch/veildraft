@@ -41,7 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Variant::Lite
     };
-    let model = LocalModel::load(exe.parent().ok_or("缺少程序目录")?, variant)?;
+    let directory = std::env::var_os("VEILDRAFT_TEST_NER")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(exe.parent().ok_or("缺少程序目录")?.to_owned());
+    let model = LocalModel::load(&directory, variant)?;
     let rescreen = std::env::args().any(|s| s == "--rescreen");
     let six = std::env::args().any(|s| s == "--six");
     eprintln!("cold {}", start.elapsed().as_secs_f64());
