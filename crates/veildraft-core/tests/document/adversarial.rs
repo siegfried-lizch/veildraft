@@ -29,8 +29,17 @@ fn check_package(data: &[u8], terms: &[&str], masked: bool) {
 }
 
 fn roundtrip(format: Format, data: &[u8], policy: Policy, terms: &[&str]) -> Vec<u8> {
+    roundtrip_in(project(), format, data, policy, terms)
+}
+
+fn roundtrip_in(
+    mut p: Project,
+    format: Format,
+    data: &[u8],
+    policy: Policy,
+    terms: &[&str],
+) -> Vec<u8> {
     check_package(data, terms, false);
-    let mut p = project();
     let masked = p
         .doc_export_masked(&[input(format, data, &policy)], &Options::default())
         .unwrap()
@@ -205,398 +214,147 @@ fn pdf_line_breaks_restore_extracted_text() {
     }
 }
 
-fn with_short(alias: &str) -> Project {
+// 这些文字没有进入项目词典，只能由正文识别发现。逐个载体测试以免相互补全。
+fn unregistered_slide(body: &str, terms: &[&str]) {
+    let data = modify(PPT, SLIDE, "</a:p>", &format!("</a:p><a:p>{body}</a:p>"));
+    let p = Project::new("合成演示".into()).unwrap();
+    assert!(p.entities().is_empty());
+    let out = roundtrip_in(p, Format::Pptx, &data, keep_images(), terms);
+    let xml = part(&out, SLIDE);
+    let paragraph = xml.split("</a:p>").nth(1).unwrap();
+    assert_eq!(paragraph.matches("[公司").count(), terms.len());
+}
+
+#[test]
+fn unregistered_presentation_math() {
+    unregistered_slide(
+        r#"<a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+       <m:oMathPara><m:oMath><m:r><m:t>星涧智能科技有限公司</m:t></m:r></m:oMath></m:oMathPara>
+    </a14:m>"#,
+        &["星涧智能科技有限公司"],
+    );
+}
+
+#[test]
+fn unregistered_presentation_alternate_content() {
+    unregistered_slide(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
+      <mc:Choice Requires="a14"><a:r><a:t>云涧投资有限公司。</a:t></a:r></mc:Choice>
+      <mc:Fallback><a:r><a:t>栖桥发展有限公司。</a:t></a:r></mc:Fallback>
+    </mc:AlternateContent>"#,
+        &["云涧投资有限公司", "栖桥发展有限公司"],
+    );
+}
+
+#[test]
+fn unregistered_presentation_extension() {
+    unregistered_slide(
+        r#"<a:extLst><a:ext uri="urn:synthetic"><x:t xmlns:x="urn:synthetic">雾涧建设有限公司</x:t></a:ext></a:extLst>"#,
+        &["雾涧建设有限公司"],
+    );
+}
+
+fn registered_broker() -> Project {
     let mut p = project();
     p.add(
         EntityKind::Company,
         "星涧投资股份有限公司".into(),
-        vec![(Form::Short, alias.into())],
+        vec![(Form::Short, "上海证券".into())],
     )
     .unwrap();
     p
 }
 
-fn word_with(body: &str) -> Vec<u8> {
-    modify(
-        WORD,
-        DOC,
-        "<w:sectPr>",
-        &format!("<w:p><w:r><w:t>{body}</w:t></w:r></w:p><w:sectPr>"),
-    )
-}
-
-fn word_mask(p: &mut Project, data: &[u8]) -> Vec<u8> {
-    mask_aliases(p, Format::Docx, data, track())
-}
-
-fn mask_aliases(p: &mut Project, format: Format, data: &[u8], policy: Policy) -> Vec<u8> {
-    let out = p
-        .doc_export_masked(&[input(format, data, &policy)], &Options::default())
-        .unwrap()
-        .files
-        .remove(0)
-        .data;
-    assert!(p.doc_scan_residue(format, &out).unwrap().is_empty());
-    let back = p
-        .doc_save_restored(input(format, &out, &policy), Selection::default())
-        .unwrap();
-    let read = |d: &[u8]| {
-        p.doc_inspect_files(&[input(format, d, &policy)])
-            .remove(0)
-            .unwrap()
-            .fragments
-            .into_iter()
-            .map(|b| (b.location, b.text))
-            .collect::<Vec<_>>()
-    };
-    if format == Format::Pptx {
-        assert!(back.data == data);
-    }
-    assert_eq!(read(data), read(&back.data));
-    out
-}
-
 #[test]
-fn private_trades_are_never_public_names() {
-    for manual in [false, true] {
-        let lead = if manual {
-            ""
-        } else {
-            "星涧证券股份有限公司（以下简称“星涧证券”）。"
-        };
-        let text = format!(
-            "{lead}客户通过星涧证券交易所产生的佣金。星涧证券交易所需资金。星涧证券交易所得。承销商 星涧证券 交易所 上交所。"
-        );
-        let make = || {
-            if manual {
-                with_short("星涧证券")
-            } else {
-                project()
-            }
-        };
-        let mut p = make();
-        let out = p
-            .text_mask_inline(&text, &Options::default(), true)
-            .unwrap();
-        let s = std::str::from_utf8(&out.data).unwrap();
-        assert!(!s.contains("星涧证券"), "{s}");
-        assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
-        let data = word_with(&text);
-        check_package(&word_mask(&mut make(), &data), &["星涧证券"], true);
-    }
-}
-
-#[test]
-fn alias_boundaries_are_checked_in_original_text() {
-    for (alias, tail) in [("上海证券", "交易所"), ("中国银行", "保险监督管理委员会")]
-    {
-        for sep in ["\n", "\t", " ", "　", "\u{200b}"] {
-            let mut p = with_short(alias);
-            let text = format!("主承销商：{alias}{sep}{tail}：{alias}{tail}");
-            let out = p
-                .text_mask_inline(&text, &Options::default(), true)
-                .unwrap();
-            let visible = std::str::from_utf8(&out.data).unwrap();
-            assert_eq!(visible.matches(alias).count(), 1, "{visible}");
-            assert!(visible.ends_with(&format!("{alias}{tail}")));
-            assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
-            assert!(
-                !p.doc_scan_residue(Format::Txt, text.as_bytes())
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-    }
-}
-
-#[test]
-fn verbs_and_columns_do_not_waive_residue() {
-    for alias in ["上海证券", "星涧证券"] {
-        for tail in [
-            "交易所需资金",
-            "交易所得",
-            "交易所产生的费用",
-            "交易所涉及的客户",
-            "交易所形成的记录",
-            "交易所支付的佣金",
-            " 交易所 上交所",
+fn registered_short_name_across_slide_runs_and_breaks() {
+    for path in [SLIDE, "ppt/notesSlides/notesSlide1.xml"] {
+        for (first, sep, second) in [
+            ("拟在上海证券", "\n  ", "交易所上市。"),
+            ("主承销商：上海证券", "<a:br/>", "交易所：上交所"),
+            ("主承销商：上海证券", "<a:tab/>", "交易所：上交所"),
         ] {
-            let text = format!("{alias}{tail}");
-            let mut p = with_short(alias);
-            assert!(
-                !p.doc_scan_residue(Format::Txt, text.as_bytes())
-                    .unwrap()
-                    .is_empty(),
-                "{text}"
+            let data = modify(
+                PPT,
+                path,
+                "</a:p>",
+                &format!(
+                    "</a:p><a:p><a:r><a:t>{first}</a:t></a:r>{sep}<a:r><a:t>{second}</a:t></a:r></a:p>"
+                ),
             );
-            let out = p
-                .text_mask_inline(&text, &Options::default(), true)
-                .unwrap();
-            let s = std::str::from_utf8(&out.data).unwrap();
-            assert!(!s.contains(alias) && s.ends_with(tail), "{s}");
-            assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
-        }
-    }
-}
-
-#[test]
-fn word_exchange_split_across_runs() {
-    let split = "</w:t></w:r><w:r><w:t>";
-    let data = word_with(&format!(
-        "主承销商：上海证券。《上海证券{split}交易所公告》"
-    ));
-    let out = word_mask(&mut with_short("上海证券"), &data);
-    let xml = part(&out, DOC);
-    assert!(
-        xml.contains(&format!("《上海证券{split}交易所公告》")),
-        "{xml}"
-    );
-    assert_eq!(xml.matches("上海证券").count(), 1);
-}
-
-#[test]
-fn word_exchange_separators_remain_boundaries() {
-    for sep in [
-        "\n",
-        "\t",
-        "　",
-        "\u{200b}",
-        "</w:t><w:tab/><w:t>",
-        "</w:t><w:br/><w:t>",
-        "</w:t></w:r></w:p><w:p><w:r><w:t>",
-    ] {
-        let data = word_with(&format!("上海证券{sep}交易所公告"));
-        let mut p = with_short("上海证券");
-        assert!(
-            p.doc_scan_residue(Format::Docx, &data)
-                .unwrap()
-                .iter()
-                .any(|h| h.original == "上海证券")
-        );
-        let out = word_mask(&mut p, &data);
-        check_package(&out, &["上海证券"], true);
-    }
-}
-
-#[test]
-fn word_indentation_is_not_a_visible_separator() {
-    let split = "</w:t></w:r>\n    <w:r><w:t>";
-    for title in [
-        format!("上海证券{split}交易所公告"),
-        format!("上海{split}证券{split}交易所公告"),
-    ] {
-        let data = word_with(&format!("上海证券。{title}"));
-        let out = word_mask(&mut with_short("上海证券"), &data);
-        assert!(part(&out, DOC).contains(&title));
-    }
-}
-
-#[test]
-fn word_position_tab_is_a_visible_separator() {
-    let data = word_with(
-        r#"上海证券</w:t><w:ptab w:alignment="left" w:relativeTo="margin" w:leader="none"/><w:t>交易所公告"#,
-    );
-    let mut p = with_short("上海证券");
-    assert!(
-        p.doc_scan_residue(Format::Docx, &data)
-            .unwrap()
-            .iter()
-            .any(|h| h.original == "上海证券")
-    );
-    check_package(&word_mask(&mut p, &data), &["上海证券"], true);
-}
-
-#[test]
-fn protected_word_runs_do_not_cover_other_occurrences() {
-    for extra in [
-        "<!--上海证券-->",
-        r#"<w:p><w:r w:rsidR="上海证券"><w:t>同名</w:t></w:r></w:p>"#,
-        "<w:p><w:r><w:t>上海</w:t></w:r></w:p><w:p><w:r><w:t>证券交易所公告</w:t></w:r></w:p>",
-    ] {
-        let original = word_with("上海证券</w:t></w:r><w:r><w:t>交易所公告");
-        let data = modify(&original, DOC, "<w:sectPr>", &format!("{extra}<w:sectPr>"));
-        let p = with_short("上海证券");
-        assert!(
-            p.doc_scan_residue(Format::Docx, &data)
-                .unwrap()
-                .iter()
-                .any(|h| h.original == "上海证券"),
-            "{extra}"
-        );
-    }
-}
-
-const NOTES: &str = "ppt/notesSlides/notesSlide1.xml";
-const SHARED: &str = "xl/sharedStrings.xml";
-
-fn slide_runs(path: &str, first: &str, sep: &str, second: &str) -> Vec<u8> {
-    modify(
-        PPT,
-        path,
-        "</a:p>",
-        &format!(
-            "</a:p><a:p><a:r><a:t>{first}</a:t></a:r>{sep}<a:r><a:t>{second}</a:t></a:r></a:p>"
-        ),
-    )
-}
-
-fn slide_exchange(path: &str) {
-    let data = slide_runs(path, "拟在上海证券", "\n  ", "交易所上市。");
-    let out = mask_aliases(
-        &mut with_short("上海证券"),
-        Format::Pptx,
-        &data,
-        keep_images(),
-    );
-    let xml = part(&out, path);
-    assert!(xml.contains("拟在上海证券") && xml.contains("交易所上市。"));
-}
-
-#[test]
-fn slide_exchange_split_across_runs() {
-    slide_exchange(SLIDE);
-}
-
-#[test]
-fn notes_exchange_split_across_runs() {
-    slide_exchange(NOTES);
-}
-
-#[test]
-fn slide_breaks_and_tabs_are_boundaries() {
-    for path in [SLIDE, NOTES] {
-        for sep in ["<a:br/>", "<a:tab/>", "<a:cr/>", "<a:ptab/>"] {
-            let data = slide_runs(path, "主承销商：上海证券", sep, "交易所：上交所");
-            let mut p = with_short("上海证券");
-            let out = mask_aliases(&mut p, Format::Pptx, &data, keep_images());
-            check_package(&out, &["上海证券"], true);
+            let out = roundtrip_in(
+                registered_broker(),
+                Format::Pptx,
+                &data,
+                keep_images(),
+                &["上海证券"],
+            );
             let xml = part(&out, path);
-            assert!(xml.contains(sep) && xml.contains("交易所：上交所"));
-            let tag = xml
-                .split_once("主承销商：")
-                .unwrap()
-                .1
-                .split('<')
-                .next()
-                .unwrap();
-            assert!(tag.starts_with("[公司"));
-            let dirty = modify(&out, path, tag, "上海证券");
-            assert!(
-                p.doc_scan_residue(Format::Pptx, &dirty)
-                    .unwrap()
-                    .iter()
-                    .any(|h| h.original == "上海证券"),
-                "{path} {sep}"
-            );
+            assert!(xml.contains(sep) && xml.contains(second) && xml.contains("简称]"));
         }
     }
 }
 
-fn sheet_exchange(path: &str, old: &str) {
+#[test]
+fn registered_short_name_in_rich_cells() {
     let runs = "<r><t>拟在上海证券</t></r>\n  <r><t>交易所上市。</t></r>";
-    let data = modify(EXCEL, path, old, runs);
-    let out = mask_aliases(
-        &mut with_short("上海证券"),
-        Format::Xlsx,
-        &data,
-        Policy::default(),
-    );
-    assert!(part(&out, path).contains(runs));
-}
-
-#[test]
-fn inline_exchange_split_across_runs() {
-    sheet_exchange(SHEET, "<t>对照</t>");
-}
-#[test]
-fn shared_exchange_split_across_runs() {
-    sheet_exchange(SHARED, &format!("<t>{NAME}</t>"));
-}
-
-#[test]
-fn protected_runs_never_hide_separate_xml_residue() {
-    for (format, path, data, anchor, extra) in [
-        (
-            Format::Pptx,
-            SLIDE,
-            slide_runs(SLIDE, "上海证券", "", "交易所公告"),
-            "</p:txBody>",
-            "<a:p><a:r><a:t>上海</a:t></a:r></a:p><a:p><a:r><a:t>证券交易所公告</a:t></a:r></a:p>",
-        ),
-        (
-            Format::Xlsx,
-            SHARED,
-            modify(EXCEL, SHARED, NAME, "上海证券交易所公告"),
-            "</sst>",
-            "<si><t>上海</t></si><si><t>证券交易所公告</t></si>",
-        ),
+    for (path, old) in [
+        (SHEET, "<t>对照</t>".to_owned()),
+        ("xl/sharedStrings.xml", format!("<t>{NAME}</t>")),
     ] {
-        let policy = if format == Format::Pptx {
-            keep_images()
-        } else {
-            Policy::default()
-        };
-        let data = mask_aliases(&mut with_short("上海证券"), format, &data, policy);
-        for hidden in [extra, "<!--上海证券-->", "<x title=\"上海证券\"/>"] {
-            let dirty = modify(&data, path, anchor, &format!("{hidden}{anchor}"));
-            let leaks = with_short("上海证券")
-                .doc_scan_residue(format, &dirty)
-                .unwrap();
-            assert!(
-                leaks.iter().any(|h| h.original == "上海证券"),
-                "{path} {hidden}"
-            );
-        }
+        let data = modify(EXCEL, path, &old, runs);
+        let out = roundtrip_in(
+            registered_broker(),
+            Format::Xlsx,
+            &data,
+            Policy::default(),
+            &["上海证券"],
+        );
+        let xml = part(&out, path);
+        assert!(xml.contains("简称]") && xml.contains("交易所上市。"));
     }
 }
 
 #[test]
-fn inline_cell_extensions_cannot_supply_an_exchange_suffix() {
+fn workbook_chart_text_box_and_comment_roundtrip() {
+    let chart = "xl/charts/chart1.xml";
+    let drawing = "xl/drawings/drawing1.xml";
+    let comments = "xl/comments1.xml";
     let data = modify(
         EXCEL,
-        SHEET,
-        "<is><t>对照</t></is>",
-        r#"<is><t>上海证券</t></is><extLst><ext uri="urn:synthetic"><x:t xmlns:x="urn:synthetic">交易所公告</x:t></ext></extLst>"#,
+        chart,
+        "<c:chart>",
+        r#"<c:chart><c:title><c:tx><c:rich xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:bodyPr/><a:p><a:r><a:t>岚溪投资有限公司</a:t></a:r></a:p></c:rich></c:tx></c:title>"#,
     );
-    let out = mask_aliases(
-        &mut with_short("上海证券"),
+    let data = modify(
+        &data,
+        drawing,
+        "</xdr:wsDr>",
+        r#"<xdr:absoluteAnchor>
+      <xdr:pos x="0" y="0"/><xdr:ext cx="500000" cy="200000"/>
+      <xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="说明"/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr>
+      <xdr:spPr/><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>云溪建设有限公司</a:t></a:r></a:p></xdr:txBody></xdr:sp>
+      <xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+    );
+    let data = modify(
+        &data,
+        "[Content_Types].xml",
+        "</Types>",
+        r#"<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/></Types>"#,
+    );
+    let data = modify(
+        &data,
+        "xl/worksheets/_rels/sheet2.xml.rels",
+        "</Relationships>",
+        r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
+    );
+    let data=change(&data,comments,r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author/></authors><commentList><comment ref="A1" authorId="0"><text><r><t>霁溪发展有限公司</t></r></text></comment></commentList></comments>"#.as_bytes());
+    let out = roundtrip(
         Format::Xlsx,
         &data,
         Policy::default(),
+        &["岚溪投资有限公司", "云溪建设有限公司", "霁溪发展有限公司"],
     );
-    check_package(&out, &["上海证券"], true);
-}
-
-#[test]
-fn slide_extensions_cannot_supply_an_exchange_suffix() {
-    let data = slide_runs(
-        SLIDE,
-        "上海证券",
-        r#"<a:extLst><a:ext uri="urn:synthetic"><x:t xmlns:x="urn:synthetic">交易所公告</x:t></a:ext></a:extLst>"#,
-        "。",
-    );
-    let out = mask_aliases(
-        &mut with_short("上海证券"),
-        Format::Pptx,
-        &data,
-        keep_images(),
-    );
-    check_package(&out, &["上海证券"], true);
-}
-
-#[test]
-fn shared_string_extensions_cannot_supply_an_exchange_suffix() {
-    let data = modify(
-        EXCEL,
-        SHARED,
-        &format!("<t>{NAME}</t>"),
-        r#"<t>上海证券</t><extLst><ext uri="urn:synthetic"><x:t xmlns:x="urn:synthetic">交易所公告</x:t></ext></extLst>"#,
-    );
-    let out = mask_aliases(
-        &mut with_short("上海证券"),
-        Format::Xlsx,
-        &data,
-        Policy::default(),
-    );
-    check_package(&out, &["上海证券"], true);
+    for path in [chart, drawing, comments] {
+        assert!(part(&out, path).contains("[公司"), "{path}");
+    }
 }

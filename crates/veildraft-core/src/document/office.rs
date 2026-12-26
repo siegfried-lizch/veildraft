@@ -188,8 +188,7 @@ pub(super) struct Package {
 #[derive(Clone)]
 pub(super) struct Span {
     pub(super) path: String,
-    pub(super) nodes: Vec<(Range<usize>, Range<usize>)>,
-    pub(super) breaks: Vec<usize>,
+    nodes: Vec<(Range<usize>, Range<usize>)>,
     cell: Option<Edit>,
     as_number: Option<(Range<usize>, String)>,
     conflicting_refs: bool,
@@ -918,12 +917,7 @@ fn sanitize(
 fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
     let mut text = String::new();
     let mut spans = vec![];
-    let mut breaks = vec![];
     for node in nodes {
-        if matches!(local(node), "ptab" | "br" | "tab" | "cr") {
-            breaks.push(text.len());
-            continue;
-        }
         if local(node) == "noBreakHyphen" {
             let start = text.len();
             text.push('\u{2011}');
@@ -942,7 +936,6 @@ fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
         xml: Some(Span {
             path: path.into(),
             nodes: spans,
-            breaks,
             cell: None,
             as_number: None,
             conflicting_refs: false,
@@ -1058,7 +1051,6 @@ fn groups(
                 {
                     let offset = prev.text.len();
                     prev.text.push_str(&block.text);
-                    old.breaks.extend(new.breaks.iter().map(|i| offset + i));
                     old.nodes.extend(
                         new.nodes
                             .drain(..)
@@ -1069,8 +1061,6 @@ fn groups(
                 }
             }
         };
-        let slide = presentation::content(path);
-        let shared = path == "xl/sharedstrings.xml";
         let mut revision = None;
         for n in p.descendants().filter(Node::is_element) {
             let tag = local(n);
@@ -1078,16 +1068,12 @@ fn groups(
                 tag,
                 "t" | "delText"
                     | "noBreakHyphen"
-                    | "ptab"
                     | "tab"
                     | "br"
                     | "cr"
                     | "instrText"
                     | "delInstrText"
             ) {
-                continue;
-            }
-            if (slide || shared) && matches!(tag, "t" | "delText") && !rich_text(p, n, slide) {
                 continue;
             }
             if n.ancestors().any(|a| local(a) == "rPh") {
@@ -1100,11 +1086,7 @@ fn groups(
             {
                 continue;
             }
-            if matches!(tag, "ptab" | "tab" | "br" | "cr") {
-                // 不改变已有文本坐标，保留公共机构判断所需的结构断点。
-                if !nodes.is_empty() && (path.starts_with("word/") || slide) {
-                    nodes.push(n)
-                }
+            if matches!(tag, "tab" | "br" | "cr") {
                 continue;
             }
             let rev = n.ancestors().find(|a| {
@@ -1122,26 +1104,6 @@ fn groups(
         last_paragraph = (blocks.len() > first_block).then_some(p);
     }
     Ok(())
-}
-// 扩展元素可能也叫 t，但不能用隐藏文本给可见简称补出公共机构后缀。
-fn rich_text(container: Node<'_, '_>, text: Node<'_, '_>, slide: bool) -> bool {
-    let ns = container.tag_name().namespace();
-    if !text.is_element() || local(text) != "t" || text.tag_name().namespace() != ns {
-        return false;
-    }
-    text.parent_element().is_some_and(|r| {
-        (!slide && r == container)
-            || (r.parent_element() == Some(container)
-                && r.tag_name().namespace() == ns
-                && (local(r) == "r" || (slide && local(r) == "fld")))
-    })
-}
-
-fn spreadsheet_text<'a>(container: Node<'a, 'a>) -> Vec<Node<'a, 'a>> {
-    container
-        .descendants()
-        .filter(|&n| rich_text(container, n, false))
-        .collect()
 }
 fn strings<'a>(node: Node<'a, 'a>) -> Vec<Node<'a, 'a>> {
     node.descendants()
@@ -1459,18 +1421,7 @@ fn worksheet(
                     ..Default::default()
                 }
             }
-            "inlineStr" => {
-                let runs = cell
-                    .children()
-                    .find(|n| {
-                        n.is_element()
-                            && local(*n) == "is"
-                            && n.tag_name().namespace() == cell.tag_name().namespace()
-                    })
-                    .map(spreadsheet_text)
-                    .unwrap_or_default();
-                text_block(path, loc, runs)
-            }
+            "inlineStr" => text_block(path, loc, strings(cell)),
             "str" | "n" if !value.is_empty() => text_block(path, loc, v.into_iter().collect()),
             "b" | "e" | "d" | "n" | "str" => continue,
             _ => return Err(Error::Document),
@@ -1667,7 +1618,7 @@ pub(super) fn read(
         {
             shared.offsets.push(n.range().start);
             shared.values.push(
-                spreadsheet_text(n)
+                strings(n)
                     .iter()
                     .filter_map(|t| t.text())
                     .collect::<String>(),

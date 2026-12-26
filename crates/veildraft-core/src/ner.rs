@@ -333,64 +333,6 @@ impl Compact {
         hits
     }
 }
-// 仅对已知全称的确切前缀作例外。按原文检查，不能跨越列、换行或忽略字符。
-pub(crate) fn public_suffixes(alias: &str) -> &'static [&'static str] {
-    match alias {
-        "中国银行" => &["业监督管理委员会", "保险监督管理委员会"],
-        "中国证券" => &["监督管理委员会", "业协会", "投资基金业协会"],
-        "上海证券" | "深圳证券" | "北京证券" | "上海期货" | "广州期货" | "中国金融期货"
-        | "上海黄金" | "北京产权" | "天津产权" | "北京金融资产" => &["交易所"],
-        _ => &[],
-    }
-}
-
-pub(crate) fn public_name_at(raw: &str, range: Range<usize>, breaks: &[usize]) -> bool {
-    let tail = &raw[range.end..];
-    public_suffixes(&raw[range.clone()]).iter().any(|suffix| {
-        let Some(after) = tail.strip_prefix(suffix) else {
-            return false;
-        };
-        if breaks
-            .get(breaks.partition_point(|&b| b <= range.start))
-            .is_some_and(|&b| b < range.end + suffix.len())
-        {
-            return false;
-        }
-        // “交易所需、交易所得、交易所产生”等句法无法证明是机构。
-        *suffix != "交易所"
-            || after.is_empty()
-            || after.starts_with(|c: char| !c.is_alphanumeric() && !crate::model::ignored(c))
-            || [
-                "公告",
-                "上市",
-                "规则",
-                "发布",
-                "通知",
-                "监管",
-                "交易规则",
-                "自律监管",
-                "网站",
-                "披露",
-            ]
-            .iter()
-            .any(|s| after.starts_with(s))
-    })
-}
-
-// 只有残留扫描遇到可混淆的简称时才构造原文坐标表。
-pub(crate) struct SourceMap(Projection, Compact);
-impl SourceMap {
-    pub(crate) fn new(raw: &str) -> Self {
-        let map = Projection::new(raw);
-        let view = Compact::new(&map.text);
-        Self(map, view)
-    }
-    pub(crate) fn range(&self, r: Range<usize>) -> Option<Range<usize>> {
-        let (map, view) = (&self.0, &self.1);
-        Some(map.original(view.original(r.start))?..map.original(view.original(r.end - 1) + 1)?)
-    }
-}
-
 #[derive(Default)]
 struct Dictionary {
     entries: Vec<(String, (&'static str, bool))>,
@@ -409,12 +351,6 @@ impl Dictionary {
                 if a.tag.is_some() && !p.rules().allowed(&a.original) {
                     let kind = if a.form == Form::Full || e.kind == Kind::Region {
                         category(e.kind)
-                    } else if a.form == Form::Short
-                        && matches!(e.kind, Kind::Company | Kind::Organization)
-                        && !e.from_blocklist()
-                        && !p.rules().blocked(&a.original)
-                    {
-                        "short"
                     } else {
                         "alias"
                     };
@@ -493,7 +429,6 @@ fn project_ranges(
     map: &Projection,
     input: &str,
     rules: &GlobalRules,
-    breaks: &[usize],
 ) -> Vec<Hit> {
     // 即使上层词条在白名单内，也不能把其内部区划重新提为独立候选。
     let mut protected = vec![];
@@ -511,12 +446,6 @@ fn project_ranges(
         let (Some(a), Some(b)) = (map.original(h.start), map.original(h.end)) else {
             return false;
         };
-        if h.kind == "short" {
-            if public_name_at(input, a..b, breaks) {
-                return false;
-            }
-            h.kind = "alias";
-        }
         h.start = a;
         h.end = b;
         h.kind == "literal" || !rules.allowed(&input[a..b])
@@ -528,7 +457,6 @@ fn analyze(
     input: &str,
     rules: &GlobalRules,
     dictionary: &Dictionary,
-    breaks: &[usize],
     detect: bool,
     column: Option<security::Column>,
 ) -> Detection {
@@ -587,19 +515,14 @@ fn analyze(
                 continue;
             }
             if b.form != Form::Role {
-                let kind = if b.form == Form::Short {
-                    "short"
-                } else {
-                    "alias"
-                };
                 if term.contains('\n') {
                     words
                         .entry(term.replace(['\r', '\n'], ""))
-                        .or_insert((kind, normalized(term).chars().count() <= 2));
+                        .or_insert(("alias", normalized(term).chars().count() <= 2));
                 }
                 words
                     .entry(normalized(term))
-                    .or_insert((kind, normalized(term).chars().count() <= 2));
+                    .or_insert(("alias", normalized(term).chars().count() <= 2));
             }
             bindings.push(Binding {
                 full: a..z,
@@ -672,7 +595,7 @@ fn analyze(
     Detection {
         rule_orgs,
         weak_people: projected_weak,
-        hits: project_ranges(hits, &map, input, rules, breaks),
+        hits: project_ranges(hits, &map, input, rules),
         bindings,
     }
 }
@@ -703,15 +626,12 @@ impl DetectionIndex {
         }
     }
     pub(crate) fn detect_cell(&self, input: &str, column: Option<security::Column>) -> Detection {
-        let mut result = analyze(input, &self.rules, &self.dictionary, &[], true, column);
+        let mut result = analyze(input, &self.rules, &self.dictionary, true, column);
         result.filter_project(input, &self.retired);
         result
     }
     pub(crate) fn registered_hits(&self, input: &str) -> Vec<Hit> {
-        self.registered_in_block(input, &[])
-    }
-    pub(crate) fn registered_in_block(&self, input: &str, breaks: &[usize]) -> Vec<Hit> {
-        let mut hits = analyze(input, &self.rules, &self.dictionary, breaks, false, None).hits;
+        let mut hits = analyze(input, &self.rules, &self.dictionary, false, None).hits;
         if !self.regions.is_empty() {
             hits.retain(|h| h.kind != "region");
             hits.extend(self.detect_cell(input, None).hits.into_iter().filter(|h| {
@@ -728,7 +648,6 @@ pub fn recognize(input: &str) -> Vec<Hit> {
         input,
         &GlobalRules::default(),
         &Dictionary::default(),
-        &[],
         true,
         None,
     );
