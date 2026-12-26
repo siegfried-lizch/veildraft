@@ -35,6 +35,9 @@ OWNER = "sieg" "fried-lizch"
 OWNER_EMAIL = f"362681414+{OWNER}@users.noreply.github.com"
 RELEASE_IDENTITIES = (
     f"https://github.com/{OWNER}/veildraft/releases",
+    f"https://github.com/{OWNER}/veildraft/issues",
+    f"https://github.com/{OWNER}/veildraft/blob/main/docs/PRIVACY.md",
+    f"https://github.com/{OWNER}/veildraft/blob/main/docs/SUPPORT.md",
     f"https://github.com/{OWNER}/veildraft",
     f"https://huggingface.co/{OWNER}/veildraft-ner-zh",
     "noreply@veildraft.local",

@@ -1,7 +1,14 @@
 import SwiftUI
 
+enum PublicPage {
+  static let privacy = URL(
+    string: "https://github.com/siegfried-lizch/veildraft/blob/main/docs/PRIVACY.md")!
+  static let support = URL(
+    string: "https://github.com/siegfried-lizch/veildraft/blob/main/docs/SUPPORT.md")!
+}
+
 let boundaries = [
-  "纯本地离线，绝不联网：所有识别、加密、脱敏与还原均在你的手机本地完成，不连接任何服务器，不上传任何文档、词条或使用记录。安卓版不申请任何网络权限，可在系统应用权限中直接核验；应用数据与密钥均已排除云备份。",
+  "纯本地离线，绝不联网：所有识别、加密、脱敏与还原均在你的手机本地完成，不连接任何服务器，不上传任何文档、词条或使用记录；应用数据与密钥均已排除云备份。",
   "不支持 PDF 涂黑与截图/扫描件 OCR：移动端仅支持 .docx、.xlsx、.pptx、.csv、.txt、.md 与纯文字。如需处理文字版 PDF 或执行单向涂黑，请使用素稿电脑版，或先复制 PDF 中的文字粘贴到此处处理；截图与拍照图片不会识别其中文字，请勿直接依赖本工具处理图片内容。",
   "严禁用于国家秘密与涉密信息：本工具仅适用于一般商业敏感与常规办公文书的辅助脱敏，严禁用于处理国家秘密、工作秘密或其他法定涉密信息，也不应替代单位规定的保密审查流程。",
   "第三方输入法云剪贴板风险：还原真实原文后，素稿已限制仅本机可用并在 2 分钟后自动清空剪贴板；但部分第三方输入法自带「剪贴板历史」或「云同步」功能，可能在粘贴瞬间记录并上传剪贴板文字。建议处理高敏感还原内容时，优先使用系统自带输入法或关闭输入法云剪贴板同步，或改用文件方式导出。",
@@ -24,6 +31,9 @@ struct PanelView: View {
       switch panel {
       case .limits:
         Text("使用边界与隐私声明").font(.heading)
+        Link(destination: PublicPage.privacy) {
+          Label("隐私政策", systemImage: "arrow.up.right.square")
+        }
         ForEach(boundaries, id: \.self) {
           Text($0)
           Dot()
@@ -156,6 +166,12 @@ struct Settings: View {
         Text("关于素稿").font(.heading)
         Line()
         Button("使用边界") { s.panel = .limits }
+        Link(destination: PublicPage.privacy) {
+          Label("隐私政策", systemImage: "arrow.up.right.square")
+        }
+        Link(destination: PublicPage.support) {
+          Label("公开支持", systemImage: "arrow.up.right.square")
+        }
         Button("第三方声明") {
           s.run("正在读取…", { _ in try Bus.call("app_read_notices") }) { r in
             s.notices = r.str("noticesText")

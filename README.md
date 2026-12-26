@@ -83,6 +83,6 @@ python scripts/package-windows.py
 
 ## 许可与设计
 
-[Apache-2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES) · [代码签名政策](docs/CODE_SIGNING_POLICY.md) · [模型与数据来源](DATA_PROVENANCE.md) · [架构与安全边界](docs/ARCHITECTURE.md) · [界面规范](DESIGN.md)
+[Apache-2.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES) · [代码签名政策](docs/CODE_SIGNING_POLICY.md) · [模型与数据来源](DATA_PROVENANCE.md) · [架构与安全边界](docs/ARCHITECTURE.md) · [界面规范](DESIGN.md) · [隐私政策](docs/PRIVACY.md) · [支持与帮助](docs/SUPPORT.md)
 
 应用不包含联网客户端、后台更新或遥测。依赖和内容安全策略均设有离线限制。构建工具只在准备依赖时需要外部资源。

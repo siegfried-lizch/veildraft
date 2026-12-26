@@ -1,5 +1,5 @@
-import XCTest
 import SwiftUI
+import XCTest
 
 @testable import VeilDraft
 
@@ -276,6 +276,16 @@ final class FlowTests: XCTestCase {
     XCTAssertFalse(info.yes("UIFileSharingEnabled"))
     XCTAssertTrue(info.yes("ITSAppUsesNonExemptEncryption"))
     XCTAssertEqual(boundaries.count, 5)
+    for statement in boundaries {
+      XCTAssertFalse(statement.contains("安卓"))
+      XCTAssertFalse(statement.localizedCaseInsensitiveContains("Android"))
+    }
+    XCTAssertEqual(
+      PublicPage.privacy.absoluteString,
+      "https://github.com/siegfried-lizch/veildraft/blob/main/docs/PRIVACY.md")
+    XCTAssertEqual(
+      PublicPage.support.absoluteString,
+      "https://github.com/siegfried-lizch/veildraft/blob/main/docs/SUPPORT.md")
     XCTAssertEqual(
       Problem(["code": "ERR_DOCUMENT_RISK", "detail": ["reason": "Overlap"]]).action, .dismiss)
     XCTAssertEqual(

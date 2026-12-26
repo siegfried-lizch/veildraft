@@ -22,12 +22,18 @@ final class Interaction: XCTestCase {
     XCTAssertEqual(settings.frame.maxX, app.frame.maxX, accuracy: 1)
     settings.swipeUp()
     capture("设置滚动")
+    for title in ["隐私政策", "公开支持"] {
+      let link = app.links[title].firstMatch
+      XCTAssertTrue(link.waitForExistence(timeout: 5) && link.isHittable, title)
+    }
     tap("使用边界")
     let sheet = try XCTUnwrap(app.scrollViews.allElementsBoundByIndex.last)
     // Floating sheets can be inset by the system. The toolbar has a 16 pt
     // content margin, and its trailing button must sit inside the scroll edge.
     let done = app.buttons["完成"].firstMatch
     XCTAssertEqual(sheet.frame.maxX - done.frame.maxX, 16, accuracy: 1)
+    let policy = sheet.links["隐私政策"].firstMatch
+    XCTAssertTrue(policy.waitForExistence(timeout: 5) && policy.isHittable)
     sheet.swipeUp()
     capture("弹窗滚动")
     tap("完成")

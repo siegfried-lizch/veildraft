@@ -34,6 +34,15 @@ assert hashlib.sha256(license_text).hexdigest() == "eba32c75a444c3f1d4e753f9d93b
 assert b"VeilDraftSerif.otf" in notices and license_text in notices
 assert plist(root / "Shared/Group.entitlements") == {
     "com.apple.security.application-groups": ["group.org.veildraft.ios"]}
+library = (root / "App/Library.swift").read_text()
+limits = library.split("case .limits:", 1)[1].split("case .engine:", 1)[0]
+about = library.split('Text("关于素稿")', 1)[1].split("func makeTarget", 1)[0]
+for page, filename in [("privacy", "PRIVACY.md"), ("support", "SUPPORT.md")]:
+    url = "https://github.com/siegfried-lizch/veildraft" + f"/blob/main/docs/{filename}"
+    assert re.search(rf'static let {page} = URL\(\s*string: "{re.escape(url)}"\)', library), page
+    assert f"Link(destination: PublicPage.{page})" in about, page
+    assert (repo / "docs" / filename).is_file(), filename
+assert "Link(destination: PublicPage.privacy)" in limits
 routes = (root / "App/Routes.swift").read_text()
 desktop = (repo / "apps/desktop/src/lib/errors.ts").read_text()
 pairs = dict(re.findall(r'"(\w+)"\s*:\s*\.(\w+)', routes))
@@ -51,6 +60,7 @@ assert pairs["Overlap"] == "dismiss"
 assert len(pairs) >= 93
 for path in list((root/"App").glob("*.swift")) + list((root/"Share").glob("*.swift")):
     src = path.read_text()
+    assert not re.search(r"安卓|android", src, re.I), path
     assert not re.search(r'URLSession|NWConnection|UIPasteboard\.general\.(?:items|strings|data)\b', src)
     for literal in re.findall(r'"([^"\n]*)"', src):
         if not re.search(r'[一-龥]', literal):
