@@ -599,6 +599,16 @@ pub(super) fn organizations(text: &str, compact: Option<&super::Compact>) -> Vec
 // “所”也可能是律所的简称，须由全称中的字号佐证。
 pub(super) fn private_alias(full: &str, word: &str) -> bool {
     !super::common_term(word)
+        && !matches!(
+            word,
+            "上市公司"
+                | "监管机构"
+                | "项目公司"
+                | "本次发行"
+                | "公共数据"
+                | "本次交易"
+                | "标的公司"
+        )
         && !NATIONAL.is_match(word)
         && !ANCHOR
             .captures_iter(word)
@@ -950,7 +960,7 @@ pub(super) fn people(text: &str, hits: &mut Vec<Hit>) -> Vec<Hit> {
     // 不把“股东”之类的混合主体字段当作人名。限独立字段、完整姓名和明确姓氏。
     static SIGNATORY: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"(?m)(保荐代表人|签字会计师|签字律师|自然人股东|实际控制人姓名|实际控制人) *[:|\t] *([一-龥]{3,4})(?:[。;,|\t\r]|$)",
+            r"(?m)(保荐代表人|签字会计师|签字律师|自然人股东|实际控制人姓名|实际控制人) *: *([一-龥]{3,4})(?:[。;,|\t\r]|$)",
         )
     });
     for cap in SIGNATORY.captures_iter(text) {

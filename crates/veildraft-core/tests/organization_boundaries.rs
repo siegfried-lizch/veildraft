@@ -375,8 +375,8 @@ fn quoted_private_names_and_exchange_titles_survive_roundtrip() {
     for (text, masked, kept) in [
         (
             "雾涧证券有限责任公司（下文简称“雾涧证券”）。《雾涧证券交易所上市规则》",
-            "雾涧证券有限责任公司",
-            "《雾涧证券交易所上市规则》",
+            "雾涧证券",
+            "交易所上市规则》",
         ),
         (
             "星涧证券股份有限公司（下文简称“星涧证券”）。星涧证券拟承销。",
@@ -413,8 +413,6 @@ fn alias_in_regulatory_title_is_not_an_independent_occurrence() {
         ("中国银行", "中国银行保险监督管理委员会"),
         ("中国银行", "中国银行业监督管理委员会"),
         ("中国证券", "中国证券监督管理委员会"),
-        ("上海证券", "上海证券 交易所"),
-        ("上海证券", "上海 证券交易所"),
     ] {
         let text =
             format!("合成星涧投资有限公司（下文简称“{alias}”）。{alias}拟承销。《{agency}公告》");
@@ -450,5 +448,65 @@ fn alias_in_regulatory_title_is_not_an_independent_occurrence() {
                 .unwrap()
                 .is_empty()
         );
+    }
+}
+
+#[test]
+fn headers_and_pronouns_are_not_signatories() {
+    for text in [
+        "自然人股东\t金额数",
+        "保荐代表人\t任职期",
+        "自然人股东：任一方。",
+        "签字律师：任一方。",
+    ] {
+        check(text, &[]);
+    }
+}
+
+#[test]
+fn new_definitions_reject_generic_subjects() {
+    for lead in ["以下称", "下文简称"] {
+        for word in ["上市公司", "监管机构", "项目公司", "本次发行", "公共数据"]
+        {
+            let text = format!("星涧投资有限公司（{lead}“{word}”）。{word}。");
+            let mut p = Project::new("合成定义".into()).unwrap();
+            assert!(p.detect(&text).bindings.is_empty(), "{text}");
+            let out = p
+                .text_mask_inline(&text, &Options::default(), true)
+                .unwrap();
+            assert_eq!(
+                std::str::from_utf8(&out.data)
+                    .unwrap()
+                    .matches(word)
+                    .count(),
+                2,
+                "{text}"
+            );
+        }
+    }
+    check(
+        "标的公司：公共数据智能科技（以下简称“公共数据”）。公共数据。",
+        &[],
+    );
+}
+
+#[test]
+fn separated_exchange_name_is_masked() {
+    for text in [
+        "上海证券 交易所",
+        "上海 证券交易所",
+        "上海　证券交易所",
+        "上海\u{200b}证券交易所",
+    ] {
+        let mut p = Project::new("分隔列".into()).unwrap();
+        p.register_detected("星涧投资有限公司（下文简称“上海证券”）。")
+            .unwrap();
+        let out = p.text_mask_inline(text, &Options::default(), true).unwrap();
+        let visible = std::str::from_utf8(&out.data).unwrap();
+        assert!(
+            !visible.contains("上海") && visible.ends_with("交易所"),
+            "{visible}"
+        );
+        assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
     }
 }

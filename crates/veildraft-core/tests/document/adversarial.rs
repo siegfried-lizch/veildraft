@@ -204,3 +204,218 @@ fn pdf_line_breaks_restore_extracted_text() {
         assert_eq!(back.data, text.as_bytes());
     }
 }
+
+fn with_short(alias: &str) -> Project {
+    let mut p = project();
+    p.add(
+        EntityKind::Company,
+        "星涧投资股份有限公司".into(),
+        vec![(Form::Short, alias.into())],
+    )
+    .unwrap();
+    p
+}
+
+fn word_with(body: &str) -> Vec<u8> {
+    modify(
+        WORD,
+        DOC,
+        "<w:sectPr>",
+        &format!("<w:p><w:r><w:t>{body}</w:t></w:r></w:p><w:sectPr>"),
+    )
+}
+
+fn word_mask(p: &mut Project, data: &[u8]) -> Vec<u8> {
+    let policy = track();
+    let out = p
+        .doc_export_masked(&[input(Format::Docx, data, &policy)], &Options::default())
+        .unwrap()
+        .files
+        .remove(0)
+        .data;
+    assert!(p.doc_scan_residue(Format::Docx, &out).unwrap().is_empty());
+    let back = p
+        .doc_save_restored(input(Format::Docx, &out, &policy), Selection::default())
+        .unwrap();
+    let read = |d: &[u8]| {
+        p.doc_inspect_files(&[input(Format::Docx, d, &policy)])
+            .remove(0)
+            .unwrap()
+            .fragments
+            .into_iter()
+            .map(|b| (b.location, b.text))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(data), read(&back.data));
+    out
+}
+
+#[test]
+fn private_trades_are_never_public_names() {
+    for manual in [false, true] {
+        let lead = if manual {
+            ""
+        } else {
+            "星涧证券股份有限公司（以下简称“星涧证券”）。"
+        };
+        let text = format!(
+            "{lead}客户通过星涧证券交易所产生的佣金。星涧证券交易所需资金。星涧证券交易所得。承销商 星涧证券 交易所 上交所。"
+        );
+        let make = || {
+            if manual {
+                with_short("星涧证券")
+            } else {
+                project()
+            }
+        };
+        let mut p = make();
+        let out = p
+            .text_mask_inline(&text, &Options::default(), true)
+            .unwrap();
+        let s = std::str::from_utf8(&out.data).unwrap();
+        assert!(!s.contains("星涧证券"), "{s}");
+        assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+        let data = word_with(&text);
+        check_package(&word_mask(&mut make(), &data), &["星涧证券"], true);
+    }
+}
+
+#[test]
+fn alias_boundaries_are_checked_in_original_text() {
+    for (alias, tail) in [("上海证券", "交易所"), ("中国银行", "保险监督管理委员会")]
+    {
+        for sep in ["\n", "\t", " ", "　", "\u{200b}"] {
+            let mut p = with_short(alias);
+            let text = format!("主承销商：{alias}{sep}{tail}：{alias}{tail}");
+            let out = p
+                .text_mask_inline(&text, &Options::default(), true)
+                .unwrap();
+            let visible = std::str::from_utf8(&out.data).unwrap();
+            assert_eq!(visible.matches(alias).count(), 1, "{visible}");
+            assert!(visible.ends_with(&format!("{alias}{tail}")));
+            assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+            assert!(
+                !p.doc_scan_residue(Format::Txt, text.as_bytes())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn verbs_and_columns_do_not_waive_residue() {
+    for alias in ["上海证券", "星涧证券"] {
+        for tail in [
+            "交易所需资金",
+            "交易所得",
+            "交易所产生的费用",
+            "交易所涉及的客户",
+            "交易所形成的记录",
+            "交易所支付的佣金",
+            " 交易所 上交所",
+        ] {
+            let text = format!("{alias}{tail}");
+            let mut p = with_short(alias);
+            assert!(
+                !p.doc_scan_residue(Format::Txt, text.as_bytes())
+                    .unwrap()
+                    .is_empty(),
+                "{text}"
+            );
+            let out = p
+                .text_mask_inline(&text, &Options::default(), true)
+                .unwrap();
+            let s = std::str::from_utf8(&out.data).unwrap();
+            assert!(!s.contains(alias) && s.ends_with(tail), "{s}");
+            assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn word_exchange_split_across_runs() {
+    let split = "</w:t></w:r><w:r><w:t>";
+    let data = word_with(&format!(
+        "主承销商：上海证券。《上海证券{split}交易所公告》"
+    ));
+    let out = word_mask(&mut with_short("上海证券"), &data);
+    let xml = part(&out, DOC);
+    assert!(
+        xml.contains(&format!("《上海证券{split}交易所公告》")),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("上海证券").count(), 1);
+}
+
+#[test]
+fn word_exchange_separators_remain_boundaries() {
+    for sep in [
+        "\n",
+        "\t",
+        "　",
+        "\u{200b}",
+        "</w:t><w:tab/><w:t>",
+        "</w:t><w:br/><w:t>",
+        "</w:t></w:r></w:p><w:p><w:r><w:t>",
+    ] {
+        let data = word_with(&format!("上海证券{sep}交易所公告"));
+        let mut p = with_short("上海证券");
+        assert!(
+            p.doc_scan_residue(Format::Docx, &data)
+                .unwrap()
+                .iter()
+                .any(|h| h.original == "上海证券")
+        );
+        let out = word_mask(&mut p, &data);
+        check_package(&out, &["上海证券"], true);
+    }
+}
+
+#[test]
+fn word_indentation_is_not_a_visible_separator() {
+    let split = "</w:t></w:r>\n    <w:r><w:t>";
+    for title in [
+        format!("上海证券{split}交易所公告"),
+        format!("上海{split}证券{split}交易所公告"),
+    ] {
+        let data = word_with(&format!("上海证券。{title}"));
+        let out = word_mask(&mut with_short("上海证券"), &data);
+        assert!(part(&out, DOC).contains(&title));
+    }
+}
+
+#[test]
+fn word_position_tab_is_a_visible_separator() {
+    let data = word_with(
+        r#"上海证券</w:t><w:ptab w:alignment="left" w:relativeTo="margin" w:leader="none"/><w:t>交易所公告"#,
+    );
+    let mut p = with_short("上海证券");
+    assert!(
+        p.doc_scan_residue(Format::Docx, &data)
+            .unwrap()
+            .iter()
+            .any(|h| h.original == "上海证券")
+    );
+    check_package(&word_mask(&mut p, &data), &["上海证券"], true);
+}
+
+#[test]
+fn protected_word_runs_do_not_cover_other_occurrences() {
+    for extra in [
+        "<!--上海证券-->",
+        r#"<w:p><w:r w:rsidR="上海证券"><w:t>同名</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:t>上海</w:t></w:r></w:p><w:p><w:r><w:t>证券交易所公告</w:t></w:r></w:p>",
+    ] {
+        let original = word_with("上海证券</w:t></w:r><w:r><w:t>交易所公告");
+        let data = modify(&original, DOC, "<w:sectPr>", &format!("{extra}<w:sectPr>"));
+        let p = with_short("上海证券");
+        assert!(
+            p.doc_scan_residue(Format::Docx, &data)
+                .unwrap()
+                .iter()
+                .any(|h| h.original == "上海证券"),
+            "{extra}"
+        );
+    }
+}

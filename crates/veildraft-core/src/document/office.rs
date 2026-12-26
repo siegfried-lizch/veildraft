@@ -188,7 +188,8 @@ pub(super) struct Package {
 #[derive(Clone)]
 pub(super) struct Span {
     pub(super) path: String,
-    nodes: Vec<(Range<usize>, Range<usize>)>,
+    pub(super) nodes: Vec<(Range<usize>, Range<usize>)>,
+    pub(super) breaks: Vec<usize>,
     cell: Option<Edit>,
     as_number: Option<(Range<usize>, String)>,
     conflicting_refs: bool,
@@ -917,7 +918,12 @@ fn sanitize(
 fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
     let mut text = String::new();
     let mut spans = vec![];
+    let mut breaks = vec![];
     for node in nodes {
+        if matches!(local(node), "ptab" | "br" | "tab" | "cr") {
+            breaks.push(text.len());
+            continue;
+        }
         if local(node) == "noBreakHyphen" {
             let start = text.len();
             text.push('\u{2011}');
@@ -936,6 +942,7 @@ fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
         xml: Some(Span {
             path: path.into(),
             nodes: spans,
+            breaks,
             cell: None,
             as_number: None,
             conflicting_refs: false,
@@ -1051,6 +1058,7 @@ fn groups(
                 {
                     let offset = prev.text.len();
                     prev.text.push_str(&block.text);
+                    old.breaks.extend(new.breaks.iter().map(|i| offset + i));
                     old.nodes.extend(
                         new.nodes
                             .drain(..)
@@ -1068,6 +1076,7 @@ fn groups(
                 tag,
                 "t" | "delText"
                     | "noBreakHyphen"
+                    | "ptab"
                     | "tab"
                     | "br"
                     | "cr"
@@ -1086,7 +1095,11 @@ fn groups(
             {
                 continue;
             }
-            if matches!(tag, "tab" | "br" | "cr") {
+            if matches!(tag, "ptab" | "tab" | "br" | "cr") {
+                // 不改变已有文本坐标，保留公共机构判断所需的结构断点。
+                if !nodes.is_empty() && path.starts_with("word/") {
+                    nodes.push(n)
+                }
                 continue;
             }
             let rev = n.ancestors().find(|a| {

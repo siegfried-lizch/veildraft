@@ -39,7 +39,7 @@ struct Gate {
     raw_ids: Vec<usize>,
     items: Vec<(String, Option<Id>, String)>,
     regions: BTreeSet<usize>,
-    public_suffixes: BTreeMap<usize, &'static [&'static str]>,
+    public_aliases: BTreeSet<usize>,
     numbers: BTreeSet<usize>,
     bare: BTreeSet<usize>,
     hits: Vec<Leak>,
@@ -51,8 +51,11 @@ enum NumberContext<'a> {
         excluded: Option<&'a BTreeSet<usize>>,
         scaled: Option<&'a BTreeMap<usize, &'a [Range<usize>]>>,
     },
-    WordXml,
-    NonMonetary,
+    WordXml(&'a [WordNode]),
+    Block {
+        bare: bool,
+        breaks: &'a [usize],
+    },
 }
 fn numeric_substring(s: &str, r: Range<usize>) -> bool {
     let raw = &s[r.clone()];
@@ -76,20 +79,25 @@ fn numeric_substring(s: &str, r: Range<usize>) -> bool {
                     .is_some_and(|v| v.bytes().take_while(u8::is_ascii_digit).count() == 3)))
 }
 
-// 与 normalized 使用同一字节坐标。仅当公共机构前缀命中时才记录被折叠掉的
-// 字段分隔，防止简称内部的换行或制表符被误当作普通排版空格。
-fn field_breaks(text: &str) -> Vec<usize> {
-    use unicode_normalization::UnicodeNormalization;
-    let mut points = vec![];
-    let mut at = 0;
-    for c in text.nfkc() {
-        if !crate::model::ignored(c) {
-            at += c.len_utf8();
-        } else if c != ' ' && points.last() != Some(&at) {
-            points.push(at);
-        }
-    }
-    points
+// Word 正文中的短名由同一份段落视图核对。只跳过完全落在已解析节点内的命中。
+struct WordNode {
+    bytes: Range<usize>,
+    block: usize,
+}
+fn containing(nodes: &[WordNode], r: Range<usize>) -> Option<usize> {
+    nodes
+        .get(nodes.partition_point(|v| v.bytes.end <= r.start))
+        .filter(|v| v.bytes.start <= r.start && r.end <= v.bytes.end)
+        .map(|v| v.block)
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Plain,
+    Xml(&'a [WordNode]),
+    Joined(&'a [WordNode]),
+    Run,
+    Block(&'a [usize]),
 }
 
 impl Gate {
@@ -104,7 +112,7 @@ impl Gate {
         let mut raw = vec![];
         let mut raw_ids = vec![];
         let mut regions = BTreeSet::new();
-        let mut public_suffixes = BTreeMap::new();
+        let mut public_aliases = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         let mut bare = BTreeSet::new();
         let mut seen = BTreeSet::new();
@@ -118,7 +126,7 @@ impl Gate {
             if short {
                 let suffixes = crate::ner::public_suffixes(&value);
                 if !suffixes.is_empty() {
-                    public_suffixes.insert(i, suffixes);
+                    public_aliases.insert(i);
                 }
             }
             if region {
@@ -199,7 +207,7 @@ impl Gate {
             words: AhoCorasick::new(patterns).map_err(|_| Error::Document)?,
             raw_ids,
             regions,
-            public_suffixes,
+            public_aliases,
             items,
             numbers,
             bare,
@@ -220,18 +228,23 @@ impl Gate {
     ) -> Result<()> {
         let mut counts = BTreeMap::<usize, usize>::new();
         let mut snippets = BTreeMap::new();
+        let nodes = match numbers {
+            NumberContext::WordXml(nodes) => nodes,
+            _ => &[][..],
+        };
+        let readable = decoded.is_some() || office::xml_part(path);
+        let utf8 = if readable && !self.public_aliases.is_empty() {
+            std::str::from_utf8(data).ok()
+        } else {
+            None
+        };
         for m in self.raw.find_overlapping_iter(data) {
             let id = self.raw_ids[m.pattern().as_usize()];
-            // 只承认明文中带完整后缀的公共机构。同词的独立残留、二进制片段仍然拦截。
-            if (decoded.is_some() || office::xml_part(path))
-                && let Some(suffixes) = self.public_suffixes.get(&id)
+            if self.public_aliases.contains(&id)
                 && &data[m.range()] == self.items[id].2.as_bytes()
-                // 仅允许普通排版空格。制表、换行有可能是真正的列或记录边界。
-                && suffixes.iter().any(|suffix| {
-                    let tail = &data[m.end()..];
-                    let spaces = tail.iter().take_while(|&&b| b == b' ').count();
-                    tail[spaces..].starts_with(suffix.as_bytes())
-                })
+                && let Some(text) = utf8
+                && (containing(nodes, m.range()).is_some()
+                    || crate::ner::public_name_at(text, m.range(), &[]))
             {
                 continue;
             }
@@ -243,67 +256,76 @@ impl Gate {
             }
             *counts.entry(id).or_default() += 1;
         }
-        let mut search =
-            |raw: &str, values: bool, region_text: bool, bare: bool, spans: &[Range<usize>]| {
-                let s = normalized(raw);
-                let scaled = normalized_ranges(raw, &s, spans);
-                let mut protected = None;
-                let mut breaks = None;
-                let mut tokens = crate::ner::PLACEHOLDER.find_iter(&s).peekable();
-                let mut local = BTreeMap::new();
-                for m in self.words.find_overlapping_iter(&s) {
-                    let id = m.pattern().as_usize();
-                    while tokens.peek().is_some_and(|t| t.end() <= m.start()) {
-                        tokens.next();
-                    }
-                    if self.numbers.contains(&id)
-                        && (!values
-                            || (!bare && self.bare.contains(&id))
-                            || tokens
-                                .peek()
-                                .is_some_and(|t| t.start() <= m.start() && m.end() <= t.end())
-                            || scaled
-                                .get(scaled.partition_point(|r| r.end <= m.start()))
-                                .is_some_and(|r| r.start <= m.start() && m.end() <= r.end)
-                            || numeric_substring(&s, m.range()))
-                    {
-                        continue;
-                    }
-                    if (decoded.is_some() || office::xml_part(path))
-                        && self.public_suffixes.get(&id).is_some_and(|suffixes| {
-                            suffixes.iter().any(|suffix| {
-                                if !s[m.end()..].starts_with(suffix) {
-                                    return false;
-                                }
-                                let points = breaks.get_or_insert_with(|| field_breaks(raw));
-                                let i = points.partition_point(|&pos| pos <= m.start());
-                                points
-                                    .get(i)
-                                    .is_none_or(|&pos| pos >= m.end() + suffix.len())
-                            })
-                        })
-                    {
-                        continue;
-                    }
-                    if self.regions.contains(&id)
-                        && (!region_text
-                            || protected
-                                .get_or_insert_with(|| public_spans(&s))
-                                .iter()
-                                .any(|r| r.start <= m.start() && r.end >= m.end()))
-                    {
-                        continue;
-                    }
-                    snippets.entry(id).or_insert_with(|| context(&s, m.range()));
-                    *local.entry(id).or_insert(0usize) += 1;
+        let mut search = |source: Source,
+                          raw: &str,
+                          values: bool,
+                          region_text: bool,
+                          bare: bool,
+                          spans: &[Range<usize>]| {
+            let s = normalized(raw);
+            let scaled = normalized_ranges(raw, &s, spans);
+            let mut protected = None;
+            let mut map = None;
+            let mut tokens = crate::ner::PLACEHOLDER.find_iter(&s).peekable();
+            let mut local = BTreeMap::new();
+            for m in self.words.find_overlapping_iter(&s) {
+                let id = m.pattern().as_usize();
+                while tokens.peek().is_some_and(|t| t.end() <= m.start()) {
+                    tokens.next();
                 }
-                for (id, n) in local {
-                    let v = counts.entry(id).or_default();
-                    *v = (*v).max(n);
+                if self.numbers.contains(&id)
+                    && (!values
+                        || (!bare && self.bare.contains(&id))
+                        || tokens
+                            .peek()
+                            .is_some_and(|t| t.start() <= m.start() && m.end() <= t.end())
+                        || scaled
+                            .get(scaled.partition_point(|r| r.end <= m.start()))
+                            .is_some_and(|r| r.start <= m.start() && m.end() <= r.end)
+                        || numeric_substring(&s, m.range()))
+                {
+                    continue;
                 }
-            };
-        search(path, false, true, false, &[]);
+                if readable && self.public_aliases.contains(&id) {
+                    if matches!(source, Source::Run) {
+                        continue;
+                    }
+                    let coords = map.get_or_insert_with(|| crate::ner::SourceMap::new(raw));
+                    if let Some(r) = coords.range(m.range()) {
+                        let breaks = match source {
+                            Source::Block(v) => v,
+                            _ => &[][..],
+                        };
+                        let protected = match source {
+                            Source::Joined(v) => containing(v, r).is_some(),
+                            Source::Xml(v) if containing(v, r.clone()).is_some() => true,
+                            _ => crate::ner::public_name_at(raw, r, breaks),
+                        };
+                        if protected {
+                            continue;
+                        }
+                    }
+                }
+                if self.regions.contains(&id)
+                    && (!region_text
+                        || protected
+                            .get_or_insert_with(|| public_spans(&s))
+                            .iter()
+                            .any(|r| r.start <= m.start() && r.end >= m.end()))
+                {
+                    continue;
+                }
+                snippets.entry(id).or_insert_with(|| context(&s, m.range()));
+                *local.entry(id).or_insert(0usize) += 1;
+            }
+            for (id, n) in local {
+                let v = counts.entry(id).or_default();
+                *v = (*v).max(n);
+            }
+        };
+        search(Source::Plain, path, false, true, false, &[]);
         search(
+            Source::Xml(nodes),
             &String::from_utf8_lossy(data),
             decoded.is_none()
                 && !office::xml_part(path)
@@ -318,6 +340,7 @@ impl Gate {
             let archive =
                 zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| Error::Document)?;
             search(
+                Source::Plain,
                 &String::from_utf8_lossy(archive.comment()),
                 true,
                 true,
@@ -327,10 +350,14 @@ impl Gate {
         }
         if let Some(text) = decoded {
             search(
+                match numbers {
+                    NumberContext::Block { breaks, .. } => Source::Block(breaks),
+                    _ => Source::Plain,
+                },
                 text,
                 true,
                 true,
-                !matches!(numbers, NumberContext::NonMonetary),
+                !matches!(numbers, NumberContext::Block { bare: false, .. }),
                 ranges,
             )
         }
@@ -338,11 +365,29 @@ impl Gate {
             let xml = std::str::from_utf8(data).map_err(|_| Error::Document)?;
             let doc = office::parse(xml)?;
             let mut joined = String::new();
+            let mut visible = Vec::<WordNode>::new();
             for n in doc.descendants() {
                 if n.is_text() || n.is_comment() {
                     let s = n.text().unwrap_or("");
+                    let block = n.is_text().then(|| containing(nodes, n.range())).flatten();
                     if n.is_text() {
-                        joined.push_str(s)
+                        let start = joined.len();
+                        joined.push_str(s);
+                        if let Some(block) = block {
+                            // 标签间缩进不影响排版。仅同一逻辑块内的文本由段落复查，
+                            // 跨段、不同修订及隐藏文本的拼接残留仍在此拦截。
+                            if let Some(last) = visible.last_mut()
+                                && last.block == block
+                                && joined[last.bytes.end..start].trim().is_empty()
+                            {
+                                last.bytes.end = joined.len();
+                            } else {
+                                visible.push(WordNode {
+                                    bytes: start..joined.len(),
+                                    block,
+                                });
+                            }
+                        }
                     }
                     let formula = n.parent().is_some_and(|p| p.tag_name().name() == "f");
                     if formula {
@@ -351,7 +396,14 @@ impl Gate {
                             std::sync::LazyLock::new(|| {
                                 regex::Regex::new(r"(?i)\$?[a-z]{1,3}\$?[0-9]+").unwrap()
                             });
-                        search(&CELL.replace_all(s, "#"), true, true, true, &[]);
+                        search(
+                            Source::Plain,
+                            &CELL.replace_all(s, "#"),
+                            true,
+                            true,
+                            true,
+                            &[],
+                        );
                     } else {
                         let value = n.parent().is_none_or(|p| {
                             p.tag_name().name() != "v"
@@ -368,12 +420,12 @@ impl Gate {
                             _ => &[][..],
                         };
                         // Word 的正文原子由下方按段/表格的完整视图核对，避免跨 run 数字误判。
-                        let word_text = matches!(numbers, NumberContext::WordXml)
+                        let word_text = matches!(numbers, NumberContext::WordXml(_))
                             && n.parent().is_some_and(|p| {
                                 matches!(p.tag_name().name(), "t" | "delText")
                                     && p.ancestors().any(|a| a.tag_name().name() == "p")
                             });
-                        let instruction = matches!(numbers, NumberContext::WordXml)
+                        let instruction = matches!(numbers, NumberContext::WordXml(_))
                             && n.parent().is_some_and(|p| {
                                 matches!(p.tag_name().name(), "instrText" | "delInstrText")
                             });
@@ -384,9 +436,27 @@ impl Gate {
                                     regex::Regex::new(r#"\\#\s*(?:"[0#.,%+\- ;]+"|[0#.,%+\-]+)"#)
                                         .unwrap()
                                 });
-                            search(&PICTURE.replace_all(s, "#"), value, true, true, &[]);
+                            search(
+                                Source::Plain,
+                                &PICTURE.replace_all(s, "#"),
+                                value,
+                                true,
+                                true,
+                                &[],
+                            );
                         } else {
-                            search(s, value && !word_text, n.is_comment(), !excluded, spans)
+                            search(
+                                if block.is_some() {
+                                    Source::Run
+                                } else {
+                                    Source::Plain
+                                },
+                                s,
+                                value && !word_text,
+                                n.is_comment(),
+                                !excluded,
+                                spans,
+                            )
                         }
                     }
                 }
@@ -410,6 +480,7 @@ impl Gate {
                                 )
                         });
                     search(
+                        Source::Plain,
                         a.value(),
                         value || a.name() == "instr" || path.starts_with("docprops/"),
                         true,
@@ -418,7 +489,18 @@ impl Gate {
                     );
                 }
             }
-            search(&joined, false, true, false, &[]);
+            search(
+                if nodes.is_empty() {
+                    Source::Plain
+                } else {
+                    Source::Joined(&visible)
+                },
+                &joined,
+                false,
+                true,
+                false,
+                &[],
+            );
         }
         for (i, count) in counts {
             let (tag, entity, original) = &self.items[i];
@@ -577,6 +659,26 @@ pub(super) fn check(
                     }
                 }
             }
+            let mut word_nodes = BTreeMap::<&str, Vec<WordNode>>::new();
+            if format == Format::Docx && gate.as_ref().is_some_and(|g| !g.public_aliases.is_empty())
+            {
+                for (block, b) in view.blocks.iter().enumerate() {
+                    if let Some(span) = &b.xml {
+                        word_nodes.entry(&span.path).or_default().extend(
+                            span.nodes
+                                .iter()
+                                .filter(|(r, _)| &b.text[r.clone()] != "\u{2011}")
+                                .map(|(_, r)| WordNode {
+                                    bytes: r.clone(),
+                                    block,
+                                }),
+                        );
+                    }
+                }
+                for list in word_nodes.values_mut() {
+                    list.sort_unstable_by_key(|r| r.bytes.start)
+                }
+            }
             let mut invalid = None;
             for (path, bytes) in parts {
                 if let Some(g) = &mut gate {
@@ -587,7 +689,9 @@ pub(super) fn check(
                         && path.starts_with("word/")
                         && !path.starts_with("word/charts/")
                     {
-                        NumberContext::WordXml
+                        NumberContext::WordXml(
+                            word_nodes.get(path.as_str()).map_or(&[], Vec::as_slice),
+                        )
                     } else {
                         NumberContext::Part {
                             excluded: exclusions.get(&path),
@@ -646,14 +750,13 @@ pub(super) fn check(
                                 && b.field.is_none()
                                 && amount::detect(&b.text, b.context()).is_ok_and(|a| a.is_empty())
                         };
-                    let context = if contextual
+                    let excluded = contextual
                         || b.xml
                             .as_ref()
-                            .is_some_and(|span| span.non_monetary(&exclusions))
-                    {
-                        NumberContext::NonMonetary
-                    } else {
-                        NumberContext::Normal
+                            .is_some_and(|span| span.non_monetary(&exclusions));
+                    let context = NumberContext::Block {
+                        bare: !excluded,
+                        breaks: b.xml.as_ref().map_or(&[], |s| s.breaks.as_slice()),
                     };
                     let ranges = if b.xml.as_ref().is_some_and(|span| {
                         (format == Format::Docx && span.path == "word/document.xml")

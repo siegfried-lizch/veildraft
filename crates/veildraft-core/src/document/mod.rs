@@ -692,7 +692,10 @@ impl Project {
         for (_, file, plan) in &mut plans {
             for (i, b) in plan.blocks.iter_mut().enumerate() {
                 yield_batch(i);
-                let mut hits = index.detection.registered_hits(&b.text);
+                let mut hits = index.detection.registered_in_block(
+                    &b.text,
+                    b.xml.as_ref().map_or(&[], |s| s.breaks.as_slice()),
+                );
                 if let Some(locations) = sites.get(file).and_then(|m| m.get(b.location.as_str())) {
                     mask_plan::correct_hits(&b.text, &mut hits, locations)?;
                 }
