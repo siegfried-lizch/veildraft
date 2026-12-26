@@ -35,6 +35,13 @@ final class ShareController: UIViewController {
         let fallback = "第 \(index + 1) 份文件" + (ext.map { " · " + $0.uppercased() } ?? "")
         button(item.suggestedName ?? fallback, index: index)
       }
+      let cancel = UIButton(type: .custom)
+      cancel.setTitle("取消", for: .normal)
+      cancel.setTitleColor(ink, for: .normal)
+      cancel.setTitleColor(mute, for: .highlighted)
+      cancel.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+      cancel.addTarget(self, action: #selector(cancelSelection), for: .touchUpInside)
+      append(cancel)
     }
   }
 
@@ -132,6 +139,14 @@ final class ShareController: UIViewController {
     if let name { label(name, font: .preferredFont(forTextStyle: .headline)) }
     label(detail)
     rule(mute.withAlphaComponent(0.35))
+  }
+
+  @objc private func cancelSelection() {
+    // Selection and cancellation share the same one-shot list of unloaded providers.
+    guard !choices.isEmpty else { return }
+    choices.removeAll()
+    view.isUserInteractionEnabled = false
+    extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
   }
 
   @objc private func selectFile(_ sender: UIButton) {

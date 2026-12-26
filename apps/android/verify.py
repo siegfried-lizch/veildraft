@@ -48,6 +48,8 @@ def verify(apk):
             require(z.read('assets/' + n) == (ROOT/n).read_bytes(), n)
         require(z.read('assets/android-runtime.txt') == (HERE/'runtime.txt').read_bytes(), 'Runtime inventory')
         notices = z.read('assets/THIRD_PARTY_NOTICES')
+        require((ROOT/'apps/ios/Typography/OFL.txt').read_bytes() in notices, 'VeilDraft Serif license')
+        require(notices in z.read('lib/arm64-v8a/libveildraft_mobile.so'), 'In-app notices')
         start = notices.index(b'Eigen\n\nMPL v2.0\n')
         section = notices[start:].split(b'\n_____\n', 1)[0].strip()
         require(sha256(section).hexdigest() ==

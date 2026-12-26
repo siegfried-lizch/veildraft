@@ -140,7 +140,7 @@ components:
 
 ## Typography
 
-**Display Font:** 系统宋体（Songti SC / STSong / SimSun / 宋体），即中国公文与合同正文的字形；纯离线 CSP 不允许加载外部字体，系统宋体不是替代品而是这个世界本来的字。
+**标题字体**　桌面使用系统宋体（Songti SC / STSong / SimSun / 宋体），Android 使用系统衬线字体。iOS 主应用优先使用系统简体宋体，缺少时使用随包的 VeilDraft Serif。iOS 分享扩展优先使用随包字体。VeilDraft Serif 是 Noto Serif CJK SC Regular 的重命名子集（SIL OFL 1.1）。各端均不在线加载字体。
 **Body Font:** 系统黑体（PingFang SC / 微软雅黑 UI）。
 **Code Font:** 系统等宽（SF Mono / Cascadia Mono / Consolas），只用于代号、短码和路径这类数据。
 
@@ -230,7 +230,7 @@ components:
 ### Do:
 - **Do** 把正在处理的内容放在工作纸面（#fffdf8）上，窗口底色保持纸底（#f6f2ea）。
 - **Do** 用 1.5px 墨线（#1d1b18）划分大区，用 1px 点线（#c8bdab）划分清单行。
-- **Do** 标题、分组名与统计数字用系统宋体 700，其余一律系统黑体。
+- **Do** 桌面标题、分组名与统计数字用系统宋体 700，移动端采用上文的标题字体，其余用系统黑体。
 - **Do** 每屏只放一个朱红主按钮；销毁类操作用绛红（#721f30）并放进确认弹窗。
 - **Do** 让代号永远以朱红等宽字配批注细框出现，保留原文的词永远不加红。
 - **Do** 守住字数门槛：按钮 ≤6 字、选项与菜单 ≤10 字、常驻说明单行 ≤22 字；说明书式长段收进悬停「ⓘ」或折叠的「高级与安全」（`src/lib/guards.test.ts` 机械检查）。

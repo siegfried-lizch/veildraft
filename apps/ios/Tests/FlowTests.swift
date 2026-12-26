@@ -336,6 +336,19 @@ final class FlowTests: XCTestCase {
     }
     throw Transfer.Failure.file
   }
+  @MainActor func testBundledHeadingGlyphs() throws {
+    let font = try XCTUnwrap(UIFont(name: "VeilDraftSerif-Regular", size: 21))
+    let glyphs = CTFontCopyCharacterSet(font) as CharacterSet
+    let headings = [
+      "一次处理 1 份，请选择", "已收好 1 份文件", "已收好 1 段文字",
+      "这种格式暂时处理不了", "文件超过大小限制", "没能收下这份文件",
+      "Apache-2.0 · 第三方声明", "「」0123456789", "本次预览会话已失效",
+      "正在准备本地识别引擎，请稍候重试", "请先打开并解锁项目", "手机端暂不支持处理 PDF 文件",
+    ]
+    for title in headings {
+      XCTAssertTrue(title.unicodeScalars.allSatisfy(glyphs.contains), title)
+    }
+  }
   func testLicenseAndKey() throws {
     let first = try DeviceSecret.load()
     XCTAssertEqual(first.count, 32)
@@ -345,5 +358,8 @@ final class FlowTests: XCTestCase {
     let value = try Bus.call("app_read_notices").str("noticesText")
     XCTAssertTrue(try Data(value.utf8) == Data(contentsOf: file))
     XCTAssertTrue(value.contains("Eigen") && value.contains("MPL v2.0"))
+    let license = try XCTUnwrap(
+      Bundle.main.url(forResource: "OFL", withExtension: "txt", subdirectory: "Typography"))
+    XCTAssertTrue(try value.contains(String(contentsOf: license, encoding: .utf8)))
   }
 }

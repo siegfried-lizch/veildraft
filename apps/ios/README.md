@@ -26,4 +26,4 @@ python3 apps/ios/verify.py target/VeilDraft.xcarchive
 
 Rust 和运行时仅静态链接到应用目标。扩展只接收一个输入并按 64 KiB 分块写入受保护目录。应用通过系统粘贴控件接收用户主动粘贴的文字。打印诊断时禁止包含文件名、路径、密钥、正文及总线载荷。
 
-标题优先使用系统宋体。缺少简体宋体时使用随包的 VeilDraft Serif，来自 Noto Serif CJK SC Regular 的界面用字子集，按 SIL OFL 1.1 许可重新命名并分发。字体和许可一同保存在 Typography 中，不需要联网下载。更新标题后应检查新增字形。
+主应用标题优先使用系统简体宋体，缺少时使用随包的 VeilDraft Serif。分享扩展标题直接优先使用 VeilDraft Serif。该字体是 Noto Serif CJK SC Regular 的重命名子集，按 SIL OFL 1.1 分发。两目标各自包含 Typography 中的字体和许可，应用内「第三方声明」也保留完整许可。更新界面或共享层错误标题时应复查字形覆盖。文件名、原文等动态内容的缺字由系统回退显示，无需联网下载。

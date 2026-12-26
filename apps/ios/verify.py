@@ -28,6 +28,10 @@ def verify_info(path):
 
 
 verify_info(root / "App/Info.plist")
+notices = (repo / "THIRD_PARTY_NOTICES").read_bytes()
+license_text = (root / "Typography/OFL.txt").read_bytes()
+assert hashlib.sha256(license_text).hexdigest() == "eba32c75a444c3f1d4e753f9d93b6ab2712ef70d702e1e4906cbff3b4e90c0eb"
+assert b"VeilDraftSerif.otf" in notices and license_text in notices
 assert plist(root / "Shared/Group.entitlements") == {
     "com.apple.security.application-groups": ["group.org.veildraft.ios"]}
 routes = (root / "App/Routes.swift").read_text()
@@ -71,13 +75,15 @@ assert not list(ext.rglob("*.onnx"))
 assert not list(app.rglob("large-int8"))
 assert not list(app.rglob("*.xctest"))
 for path in [app,ext]:
+    assert "Typography/VeilDraftSerif.otf" in plist(path/"Info.plist")["UIAppFonts"]
+    for name in ["VeilDraftSerif.otf", "OFL.txt"]:
+        assert (path/"Typography"/name).read_bytes() == (root/"Typography"/name).read_bytes()
     assert plist(path/"PrivacyInfo.xcprivacy")["NSPrivacyTracking"] is False
     assert subprocess.check_output(["lipo","-archs",path/path.stem], text=True).strip()=="arm64"
 ext_binary=(ext/"Handoff").read_bytes()
 assert len(ext_binary)<1_000_000
 for token in [b"OrtGetApiBase",b"vd_call",b"veildraft_core",b"onnxruntime",b"scrypt"]:
     assert token not in ext_binary
-notices=(repo/"THIRD_PARTY_NOTICES").read_bytes()
 assert notices == (app/"THIRD_PARTY_NOTICES").read_bytes()
 assert notices in (app/"VeilDraft").read_bytes()
 for token in [b"ONNX Runtime 1.23.2",b"Eigen",b"Mozilla Public License Version 2.0",b"eigen-mirror/eigen/tree/1d8b82b07408"]:
