@@ -927,6 +927,11 @@ fn append_hints(
         }
     }
     for mut c in hints.into_values() {
+        // 短词可能只在全局放行的长名内出现，没有可供勾选的替换位置。
+        if c.occurrence_count == 0 {
+            plan.discard_model_hint(&c.original);
+            continue;
+        }
         c.candidate_id = format!("c{}", out.len());
         out.push(c)
     }

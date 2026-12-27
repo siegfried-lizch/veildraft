@@ -1128,6 +1128,72 @@ fn region_context_and_export_cover_prefixes_but_skip_full_entities() {
 }
 
 #[test]
+fn select_all_skips_model_hint_only_inside_allowed_name() {
+    use veildraft_core::{
+        model::Kind,
+        ner::{EntityModel, Suggestion},
+    };
+    const SHORT: &str = "星屿集团";
+    const ALLOWED: &str = "云帆星屿集团";
+    struct Names;
+    impl EntityModel for Names {
+        fn suggest(&self, input: &str) -> veildraft_core::Result<Vec<Suggestion>> {
+            Ok(input
+                .match_indices(SHORT)
+                .map(|(start, _)| Suggestion {
+                    range: start..start + SHORT.len(),
+                    kind: Kind::Organization,
+                })
+                .collect())
+        }
+    }
+
+    let t = Test::new();
+    t.ok(
+        "rules_quick_upsert",
+        json!({"term": ALLOWED, "action": "Allow"}),
+    );
+    let app = &t.bus.session.get().unwrap().app;
+    *lock(&app.ner_status) =
+        settings::Ner::Ready(settings::RecognitionMode::LocalLite, Arc::new(Names));
+    let original = "云帆星屿集团与霁岚智造有限公司签约。";
+    let scan = t.inspect(text(original), "Mask");
+    let mask = &scan["mask"];
+    let low = mask["lowConfidenceCandidates"].as_array().unwrap();
+    assert!(
+        low.iter()
+            .all(|c| c["original"] != SHORT && c["occurrenceCount"] != 0),
+        "{low:?}"
+    );
+    // 未列出的短词仍可像普通补词一样查询原文，不受隐藏的模型提示影响。
+    let context = t.ok(
+        "quick_get_context_samples",
+        json!({"quickSessionId": mask["quickSessionId"], "original": SHORT}),
+    );
+    assert_eq!(context["totalOccurrences"], 1);
+    // 不能通过旧请求勾选已过滤的词，失败也不得改变计划版本。
+    let toggle = t.call(
+        "mask_plan_update",
+        json!({
+            "scanSessionId": mask["quickSessionId"], "planVersion": mask["planVersion"],
+            "action": "toggle", "original": SHORT, "selected": true
+        }),
+    );
+    assert_eq!(toggle["error"]["code"], "ERR_INVALID_INPUT");
+    let result = select_all_and_export(&t, mask);
+    let masked = result["maskedText"].as_str().unwrap();
+    assert!(masked.contains(ALLOWED) && !masked.contains("霁岚智造"));
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+
+    // 同词另有独立出现时，只统计放行长名之外的命中。
+    let scan = t.inspect(text("云帆星屿集团、星屿集团。"), "Mask");
+    let low = scan["mask"]["lowConfidenceCandidates"].as_array().unwrap();
+    assert!(low.iter().any(|c| c["source"] == "ModelFusion"
+        && c["original"] == SHORT
+        && c["occurrenceCount"] == 1));
+}
+
+#[test]
 fn model_hint_counts_context_highlights_and_export_cover_later_mentions() {
     use veildraft_core::ner::{EntityModel, Prediction, Suggestion};
     struct FirstOnly;

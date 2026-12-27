@@ -676,6 +676,11 @@ impl MaskPlan {
         self.model_sites.contains_key(&normalized(word))
     }
 
+    /// 初扫统计后移除没有可替换位置的提示，避免影响同名的手动补词。
+    pub fn discard_model_hint(&mut self, word: &str) {
+        self.model_sites.remove(&normalized(word));
+    }
+
     fn model_locations(&self, word: &str) -> Result<Vec<Occurrence>> {
         self.model_sites
             .get(&normalized(word))
