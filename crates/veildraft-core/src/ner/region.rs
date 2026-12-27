@@ -42,16 +42,6 @@ pub(super) fn inside_place(s: &str, at: usize) -> bool {
         .any(|m| m.start() <= at && at < m.end())
 }
 
-// A place at the start of a company need not be a standalone region. Keep
-// county short forms, but not the extra verbs used only by the address rules.
-pub(super) fn company_prefixes(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    NAMES
-        .0
-        .find_overlapping_iter(text)
-        .map(|m| m.range())
-        .filter(|r| !matches!(&text[r.clone()], "建设" | "幸福" | "城区" | "郊区" | "矿区"))
-}
-
 const ZONES: &str = concat!(
     "高新技术产业开发区|高新技术开发区|高新技术产业园区|经济技术开发区|经济开发区|",
     "自由贸易试验区|自由贸易区|自贸试验区|自贸区|工业园区|产业园区|高新区|经开区|开发区|新区"

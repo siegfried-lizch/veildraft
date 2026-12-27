@@ -1095,3 +1095,34 @@ fn preview_is_read_only_scoped_and_paged() {
         assert_eq!(read(&path, 0)["ok"], false);
     }
 }
+
+#[test]
+fn region_context_and_export_cover_prefixes_but_skip_full_entities() {
+    let t = Test::new();
+    let original =
+        "江苏、浙江、安徽。江苏霁岚云帆、浙江星屿云帆、安徽云岚星帆。江苏霁岚股份有限公司。";
+    let scan = t.inspect(text(original), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    for word in ["江苏", "浙江", "安徽"] {
+        let plan=t.ok("mask_plan_update",json!({"scanSessionId":args["quickSessionId"],"planVersion":args["planVersion"],"action":"toggle","original":word,"selected":true}));
+        args["planVersion"] = plan["planVersion"].clone();
+    }
+    let samples = t.ok(
+        "quick_get_context_samples",
+        json!({"quickSessionId":args["quickSessionId"],"original":"江苏"}),
+    );
+    assert_eq!(samples["totalOccurrences"], 2);
+    assert!(
+        samples["samples"][1]["afterSnippet"]
+            .as_str()
+            .unwrap()
+            .contains("[地区A]霁岚云帆")
+    );
+    let out = t.ok("quick_export_masked", args);
+    let masked = out["maskedText"].as_str().unwrap();
+    assert_eq!(
+        masked,
+        "[地区A]、[地区B]、[地区C]。[地区A]霁岚云帆、[地区B]星屿云帆、[地区C]云岚星帆。[公司A]。"
+    );
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}

@@ -343,7 +343,7 @@ impl Dictionary {
     fn from_project(p: &Project) -> Self {
         let mut words = BTreeMap::new();
         for e in p.entities().iter().filter(|e| e.active) {
-            // 本批地区每次都重新按上下文取区间，不能按字面扩散到机构或门牌。
+            // 初扫只按独立地名识别，本批选中的地区在替换时单独匹配。
             if e.kind == Kind::Region && e.batch_public {
                 continue;
             }
@@ -457,12 +457,15 @@ fn analyze(
     input: &str,
     rules: &GlobalRules,
     dictionary: &Dictionary,
-    detect: bool,
+    replacement_regions: Option<&Dictionary>,
     column: Option<security::Column>,
 ) -> Detection {
     let map = Projection::new(input);
     let text = map.text.as_str();
-    let compact = ((detect || !dictionary.entries.is_empty())
+    let detect = replacement_regions.is_none();
+    let compact = ((detect
+        || !dictionary.entries.is_empty()
+        || replacement_regions.is_some_and(|d| !d.entries.is_empty()))
         && text.contains(crate::model::ignored))
     .then(|| Compact::new(text));
     let mut candidates = vec![];
@@ -564,6 +567,26 @@ fn analyze(
         .map(|m| Hit::new(m.range(), "literal"))
         .collect();
     hits.extend(dictionary.search(text, compact.as_ref()));
+    if let Some(regions) = replacement_regions {
+        hits.retain(|h| h.kind != "region");
+        let mut matches = regions.search(text, compact.as_ref());
+        if matches.iter().any(|h| h.kind == "region") {
+            // 地区由用户明确选定后按字面匹配。保留项只保护区间，不参与替换；
+            // 其他已登记的实体仍由 longest 优先裁决。
+            let mut protected = vec![false; text.len()];
+            let mut guards = names::organizations(text, compact.as_ref());
+            guards.retain(|h| h.kind == "public");
+            security::scan(text, &mut guards);
+            for h in guards
+                .iter()
+                .chain(matches.iter().filter(|h| h.kind == "kept"))
+            {
+                protected[h.start..h.end].fill(true);
+            }
+            matches.retain(|h| h.kind == "region" && !protected[h.start..h.end].contains(&true));
+            hits.extend(matches);
+        }
+    }
     // 本段定义仅在本段生效，已登记词的类型和确认状态始终优先。
     if !words.is_empty() {
         words.retain(|word, _| {
@@ -605,41 +628,61 @@ pub(crate) struct DetectionIndex {
     dictionary: Dictionary,
     rules: GlobalRules,
     pub(crate) retired: BTreeSet<String>,
-    regions: BTreeSet<String>,
+    regions: Dictionary,
 }
 
 impl DetectionIndex {
     pub(crate) fn new(project: &Project) -> Self {
-        let regions = project
+        let mut regions = BTreeMap::new();
+        let mut kept_regions = BTreeSet::new();
+        for alias in project
             .entities()
             .iter()
             .filter(|e| e.active && e.kind == Kind::Region)
             .flat_map(|e| &e.aliases)
-            .filter(|a| a.tag.is_some() && !project.rules().allowed(&a.original))
-            .map(|a| normalized(&a.original))
-            .collect();
+            .filter(|a| a.tag.is_some())
+        {
+            let key = normalized(&alias.original);
+            if project.rules().allowed(&alias.original) {
+                kept_regions.insert(key);
+            } else {
+                regions.insert(key, ("region", false));
+            }
+        }
+        if !regions.is_empty() {
+            // 未选的短地区名不能遮住已选的长地区名（如江苏、江苏省）。
+            for word in &project.rules().allow {
+                let key = normalized(word);
+                if !kept_regions.contains(&key) {
+                    regions.insert(key, ("kept", false));
+                }
+            }
+        }
         Self {
             dictionary: Dictionary::from_project(project),
             rules: project.rules().clone(),
             retired: project.retired_words(),
-            regions,
+            regions: Dictionary::compile(regions),
         }
     }
+    // 按位置确认的模型词只从全文词典中排除，并非用户要求保留的词。
+    pub(crate) fn restrict_dictionary(&mut self, lookup: &Project) {
+        self.dictionary = Dictionary::from_project(lookup);
+    }
     pub(crate) fn detect_cell(&self, input: &str, column: Option<security::Column>) -> Detection {
-        let mut result = analyze(input, &self.rules, &self.dictionary, true, column);
+        let mut result = analyze(input, &self.rules, &self.dictionary, None, column);
         result.filter_project(input, &self.retired);
         result
     }
     pub(crate) fn registered_hits(&self, input: &str) -> Vec<Hit> {
-        let mut hits = analyze(input, &self.rules, &self.dictionary, false, None).hits;
-        if !self.regions.is_empty() {
-            hits.retain(|h| h.kind != "region");
-            hits.extend(self.detect_cell(input, None).hits.into_iter().filter(|h| {
-                h.kind == "region" && self.regions.contains(&normalized(&input[h.start..h.end]))
-            }));
-            hits = longest(hits, input);
-        }
-        hits
+        analyze(
+            input,
+            &self.rules,
+            &self.dictionary,
+            Some(&self.regions),
+            None,
+        )
+        .hits
     }
 }
 
@@ -648,7 +691,7 @@ pub fn recognize(input: &str) -> Vec<Hit> {
         input,
         &GlobalRules::default(),
         &Dictionary::default(),
-        true,
+        None,
         None,
     );
     refine_batch(&mut [(input, &mut result)]);

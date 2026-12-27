@@ -1,4 +1,8 @@
-use veildraft_core::{document::Options, model::Project, ner::recognize};
+use veildraft_core::{
+    document::{Format, Input, MaskPlan, Options, PlanEdit, Policy, view},
+    model::{Form, Kind, Project},
+    ner::recognize,
+};
 
 fn check(text: &str, expected: &[(&str, &str)]) {
     let hits = recognize(text);
@@ -440,59 +444,6 @@ fn new_definitions_reject_generic_subjects() {
 }
 
 #[test]
-fn regional_company_shorthands_are_whole_and_reversible() {
-    for suffix in "集团 控股 实业 资本 资产 信托 租赁 保理 财险 寿险 城投 产投 产控 交投 建投 城建 国投 发投 旅投 水投 农投 科投 金控 港务 交控 轨交 水务 城发 产发 高新投 药业 医药 科技 电子 能源 电力 钢铁 化工 建材 置业 地产 航空 物流 环保 生物 光电 半导体 新材 智造 食品 酒业 乳业".split_whitespace() {
-        let name = format!("临川星屿{suffix}");
-        check(&name, &[(&name, "org")]);
-        let mut p = Project::new("合成".into()).unwrap();
-        p.register_detected(&name).unwrap();
-        let out = p.text_mask_inline(&name, &Options::default(), true).unwrap();
-        assert_eq!(out.data, "[公司A]".as_bytes(), "{name}");
-        assert_eq!(p.restore(&out.data).unwrap(), name.as_bytes());
-    }
-    for name in [
-        "云海港口集团",
-        "青江星屿控股",
-        "东洲高新产控",
-        "南城城投",
-        "临川瑞信药业",
-        "江苏XX控股",
-        "泰州星屿科技集团",
-        "盐城市霁岚星海云帆产投",
-    ] {
-        check(&format!("由{name}签署。"), &[(name, "org")]);
-    }
-    check(
-        "南城城投与东洲产投。",
-        &[("南城城投", "org"), ("东洲产投", "org")],
-    );
-    check(
-        "南城城投为东洲产投提供担保。",
-        &[("南城城投", "org"), ("东洲产投", "org")],
-    );
-    let nested = "霁云帆科技有限公司（以下简称“霁云帆”）。江苏霁云帆控股。";
-    let mut project = Project::new("合成".into()).unwrap();
-    let masked = project
-        .text_mask_inline(nested, &Options::default(), true)
-        .unwrap();
-    assert!(String::from_utf8_lossy(&masked.data).ends_with("。[公司B]。"));
-    assert_eq!(project.restore(&masked.data).unwrap(), nested.as_bytes());
-    let text =
-        "江苏、盐城、泰州、连云港。江苏星屿控股、盐城霁岚产控、泰州星屿药业、连云港霁岚港口集团。";
-    let mut p = Project::new("合成".into()).unwrap();
-    let opts = Options {
-        included_regions: ["江苏", "盐城", "泰州", "连云港"].map(String::from).into(),
-        ..Default::default()
-    };
-    let out = p.text_mask_inline(text, &opts, true).unwrap();
-    assert_eq!(
-        out.data,
-        "[地区A]、[地区B]、[地区C]、[地区D]。[公司A]、[公司B]、[公司C]、[公司D]。".as_bytes()
-    );
-    assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
-}
-
-#[test]
 fn regional_shorthands_do_not_consume_public_or_generic_words() {
     for suffix in [
         "委员会",
@@ -546,6 +497,28 @@ fn regional_shorthands_do_not_consume_public_or_generic_words() {
 #[test]
 fn regional_policy_sentences_are_not_issuers() {
     for text in [
+        "南京聚焦电子、化工两大产业。",
+        "江苏围绕新能源，完善产业链。",
+        "江苏多家城投表示，",
+        "江苏国有控股",
+        "江苏民营控股",
+        "江苏部分城投",
+        "江苏某城投",
+        "江苏各城投",
+        "江苏该城投",
+        "江苏首家城投",
+        "江苏龙头城投",
+        "江苏城投公司普遍面临债务压力。",
+        "江苏城投称，",
+        "浙江城投表示，",
+        "江苏现有物流",
+        "湖北重振光电",
+        "浙江谋划新建物流",
+        "江苏做大做强能源",
+        "广东扶持民营科技",
+        "江苏优势产业集团",
+        "福建主要化工",
+        "江苏本省能源",
         "盐城市大力发展新能源，推动产业升级。",
         "近年来，江苏重点发展物流、化工等产业。",
         "泰州市着力推进城建，完善基础设施。",
@@ -575,19 +548,106 @@ fn regional_policy_sentences_are_not_issuers() {
 }
 
 #[test]
-fn regional_issuers_end_before_litigation_and_business_terms() {
-    let text = "原告临川瑞信药业诉称，被告东洲高新产控答辩。";
-    check(text, &[("临川瑞信药业", "org"), ("东洲高新产控", "org")]);
-    let mut project = Project::new("合成".into()).unwrap();
-    let masked = project
-        .text_mask_inline(text, &Options::default(), true)
+fn selected_regions_mask_only_the_unregistered_prefix() {
+    let raw = "云海港口集团、东洲高新产控、临川瑞信药业、青江霁岚星控股。";
+    check(raw, &[]);
+    let mut p = Project::new("合成".into()).unwrap();
+    let mut opts = Options::default();
+    for place in ["云海", "东洲", "临川", "青江"] {
+        p.add(Kind::Region, place.into(), vec![]).unwrap();
+        opts.included_regions.insert(place.into());
+    }
+    p.add(
+        Kind::Company,
+        "霁岚星实业有限公司".into(),
+        vec![(Form::Short, "霁岚星".into())],
+    )
+    .unwrap();
+    let expected = "[地区A]港口集团、[地区B]高新产控、[地区C]瑞信药业、[地区D][公司A简称]控股。";
+    let preview = p.text_mask_inline(raw, &opts, false).unwrap();
+    assert_eq!(preview.data, expected.as_bytes());
+    let out = p.text_mask_inline(raw, &opts, true).unwrap();
+    assert_eq!(out.data, preview.data);
+    assert_eq!(p.restore(&out.data).unwrap(), raw.as_bytes());
+}
+
+#[test]
+fn selected_region_expands_only_after_scan_and_preserves_protected_names() {
+    let text = "江苏、盐城。江苏霁岚控股、盐城高新产控、盐城\n星屿港口集团。江苏霁岚股份有限公司。江苏省发展和改革委员会。股票简称：盐城霁舟。";
+    let mut p = Project::new("合成".into()).unwrap();
+    let input = Input {
+        format: Format::Txt,
+        data: text.as_bytes(),
+        policy: &Policy::default(),
+    };
+    let ins = p.doc_inspect_files(&[input]).pop().unwrap().unwrap();
+    let mut plan = MaskPlan::new(&p).unwrap();
+    plan.include(ins.file, &ins.fragments).unwrap();
+    assert_eq!(
+        plan.occurrences
+            .iter()
+            .filter(|o| o.source == "region")
+            .count(),
+        2
+    );
+    let opts = Options::default();
+    let kept = plan.preview(&p, &[input], &opts).unwrap();
+    assert!(
+        std::str::from_utf8(&kept.files[0].data)
+            .unwrap()
+            .starts_with("江苏、盐城。江苏霁岚控股、盐城高新产控")
+    );
+    plan.edit(plan.version(), PlanEdit::ToggleRegions(true))
         .unwrap();
-    assert_eq!(masked.data, "原告[公司A]诉称，被告[公司B]答辩。".as_bytes());
-    assert_eq!(project.restore(&masked.data).unwrap(), text.as_bytes());
-    for tail in ["认为", "主张", "负责人", "公司", "称", "指出", "表示"] {
-        check(
-            &format!("盐城市霁岚星屿药业{tail}。"),
-            &[("盐城市霁岚星屿药业", "org")],
+    assert!(matches!(
+        plan.check_mobile_review(&opts),
+        Err(veildraft_core::Error::Residue)
+    ));
+    let terms: Vec<_> = plan
+        .occurrences
+        .iter()
+        .map(|o| view::Term {
+            original: o.word.clone(),
+            tag: plan.tag(&o.word),
+            state: if plan.selected(&o.word) {
+                view::State::WillMask
+            } else {
+                view::State::PublicKept
+            },
+        })
+        .collect();
+    let page = view::scan_page(
+        ins.fragments
+            .iter()
+            .map(|f| (f.location.as_str(), f.text.as_str())),
+        ins.file,
+        &plan,
+        &terms,
+        None,
+        view::Request::default(),
+    )
+    .unwrap();
+    for (word, count) in [("江苏", 2), ("盐城", 3)] {
+        let ranges = plan.region_context(word).unwrap();
+        assert_eq!(ranges(text).len(), count);
+        assert_eq!(
+            page.blocks
+                .iter()
+                .flat_map(|b| &b.highlights)
+                .filter(|h| h.original == word && h.state == view::State::WillMask)
+                .count(),
+            count
         );
     }
+    let expected = "[地区A]、[地区B]。[地区A]霁岚控股、[地区B]高新产控、[地区B]\n星屿港口集团。[公司A]。江苏省发展和改革委员会。股票简称：[标识A]。";
+    let result = plan
+        .preview(&p, &[input], &opts)
+        .unwrap()
+        .commit(&mut p)
+        .unwrap();
+    assert_eq!(
+        std::str::from_utf8(&result.files[0].data).unwrap(),
+        expected
+    );
+    assert_eq!(p.restore(&result.files[0].data).unwrap(), text.as_bytes());
 }

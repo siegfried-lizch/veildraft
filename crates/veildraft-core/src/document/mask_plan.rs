@@ -182,6 +182,23 @@ impl MaskPlan {
         }
         Some(self.alternatives.get(t).unwrap_or(t).clone())
     }
+    /// 地区上下文按实际可替换位置取样，不展示完整公司、保留机构或证券内的子串。
+    pub fn region_context(&self, word: &str) -> Option<impl Fn(&str) -> Vec<Range<usize>>> {
+        let (e, _) = self.find(word)?;
+        if e.kind != Kind::Region {
+            return None;
+        }
+        let index = crate::ner::DetectionIndex::new(&self.project);
+        let key = normalized(word);
+        Some(move |text: &str| {
+            index
+                .registered_hits(text)
+                .into_iter()
+                .filter(|h| h.kind == "region" && normalized(&text[h.start..h.end]) == key)
+                .map(|h| h.start..h.end)
+                .collect()
+        })
+    }
     pub fn selected(&self, word: &str) -> bool {
         self.choices
             .get(&normalized(word))

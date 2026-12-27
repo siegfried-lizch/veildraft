@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn entity_kind(kind: &str, word: &str) -> Kind {
     match kind {
-        "org" if word.ends_with("公司") || super::names::regional_company(word) => Kind::Company,
+        "org" if word.ends_with("公司") => Kind::Company,
         "org" => Kind::Organization,
         "person" => Kind::Person,
         "address" => Kind::Address,

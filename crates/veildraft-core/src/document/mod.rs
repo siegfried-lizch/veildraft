@@ -685,7 +685,7 @@ impl Project {
                 allow.insert(normalized(&site.occurrence.word));
             }
             lookup.batch_allow(allow);
-            index.detection = crate::ner::DetectionIndex::new(&lookup);
+            index.detection.restrict_dictionary(&lookup);
         }
         let mut texts = vec![];
         let mut registry = numeric::Registry::new(&next);

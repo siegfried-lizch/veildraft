@@ -422,6 +422,7 @@ fn context_samples(
     let mut count = 0;
     let mut first_tag = None;
     let mut hashes = BTreeMap::new();
+    let region_context = scan.plan.region_context(original);
     for ((id, location), text) in scan.locations.iter().zip(&scan.texts) {
         let text = text.text();
         let ranges = if scan.plan.has_model_word(original) {
@@ -434,6 +435,8 @@ fn context_samples(
             scan.plan
                 .model_ranges(hash, location, text, original)
                 .ok_or(CoreError::Invalid)?
+        } else if let Some(ranges) = &region_context {
+            ranges(text)
         } else {
             veildraft_core::ner::matching_ranges(text, original)
         };
