@@ -8,10 +8,17 @@ final class Interaction: XCTestCase {
     let editor = app.textViews.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
     editor.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
-    editor.typeText("江苏、浙江、安徽。江苏霁岚云帆、浙江星屿云帆、安徽云岚星帆。")
+    // Kept companies protect the region prefixes that would otherwise be replaced directly.
+    let companies = ["江苏霁岚股份有限公司", "浙江星屿股份有限公司", "安徽云岚股份有限公司"]
+    editor.typeText("江苏、浙江、安徽。" + companies.joined(separator: "、") + "。")
     app.buttons["开始识别"].firstMatch.tap()
     XCTAssertTrue(app.buttons["一键脱敏"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts["地区名（3）"].exists)
     app.buttons["全选"].firstMatch.tap()
+    app.buttons["取消全选"].firstMatch.tap()
+    for company in companies {
+      XCTAssertTrue(app.buttons[company + "，当前保留"].waitForExistence(timeout: 5))
+    }
     app.buttons["一键脱敏"].firstMatch.tap()
     let retry = app.buttons["放行并重试"].firstMatch
     XCTAssertTrue(retry.waitForExistence(timeout: 15))
@@ -23,13 +30,22 @@ final class Interaction: XCTestCase {
     shot.lifetime = .keepAlways
     add(shot)
     let y = retry.frame.midY
-    app.scrollViews.allElementsBoundByIndex.last?.swipeUp()
-    XCTAssertEqual(retry.frame.midY, y, accuracy: 2)
-    app.scrollViews.allElementsBoundByIndex.last?.swipeDown()
-    all.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-    XCTAssertTrue(retry.isEnabled)
-    all.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-    XCTAssertFalse(retry.isEnabled)
+    let panel = try XCTUnwrap(app.scrollViews.allElementsBoundByIndex.last)
+    let rows = panel.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "确认公开 "))
+    for enabled in [true, false] {
+      all.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+      XCTAssertEqual(retry.isEnabled, enabled)
+      panel.swipeUp()
+      XCTAssertTrue(retry.isHittable)
+      XCTAssertEqual(retry.frame.midY, y, accuracy: 2)
+      let switches = rows.allElementsBoundByIndex
+      XCTAssertEqual(Set(switches.map(\.label)), ["确认公开 [地区A]", "确认公开 [地区B]", "确认公开 [地区C]"])
+      XCTAssertTrue(try XCTUnwrap(switches.last).isHittable)
+      for row in switches {
+        XCTAssertEqual(row.value as? String, enabled ? "1" : "0")
+      }
+      panel.swipeDown()
+    }
     app.buttons["完成"].firstMatch.tap()
   }
 
