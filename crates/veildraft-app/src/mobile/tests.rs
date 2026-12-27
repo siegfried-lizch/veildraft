@@ -969,10 +969,79 @@ fn select_all_default_kept_then_export_and_restore() {
     let original =
         "江苏省发展和改革委员会位于江苏省。星河能源有限公司（以下简称“星河”）通知星河办理。";
     let scan = t.inspect(text(original), "Mask");
-    let mut args = export_args(&scan["mask"]);
-    let mask = &scan["mask"];
-    let low = mask["lowConfidenceCandidates"].as_array().unwrap();
+    let low = scan["mask"]["lowConfidenceCandidates"].as_array().unwrap();
     assert!(low.iter().any(|c| c["original"] == "星河"));
+    let result = select_all_and_export(&t, &scan["mask"]);
+    let masked = result["maskedText"].as_str().unwrap();
+    assert!(
+        !masked.contains("江苏") && !masked.contains("星河"),
+        "{masked}"
+    );
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}
+
+#[test]
+fn select_all_overlapping_model_and_public_then_export() {
+    use veildraft_core::{
+        model::Kind,
+        ner::{EntityModel, Hit, Prediction, ReviewHint, Suggestion},
+    };
+
+    // 固定预测位置，保留正式轻量模型的冲突过滤、候选生成及总线选择流程。
+    struct Names;
+    impl EntityModel for Names {
+        fn suggest(&self, text: &str) -> veildraft_core::Result<Vec<Suggestion>> {
+            Ok(text
+                .match_indices("郜岚")
+                .map(|(start, name)| Suggestion {
+                    range: start..start + name.len(),
+                    kind: Kind::Person,
+                })
+                .collect())
+        }
+        fn review(
+            &self,
+            input: &str,
+            anchors: &[Hit],
+            predictions: Vec<Prediction>,
+        ) -> veildraft_core::Result<Vec<ReviewHint>> {
+            veildraft_ner::Variant::Lite.review(input, anchors, predictions)
+        }
+    }
+    let t = Test::new();
+    let app = &t.bus.session.get().unwrap().app;
+    *lock(&app.ner_status) =
+        settings::Ner::Ready(settings::RecognitionMode::LocalLite, Arc::new(Names));
+    // 发文号前的第二处机构名在初扫时被排除。全选后词典匹配两处，
+    // 第二处会与没有原锚点的「郜岚」提示重叠。
+    let original = "郜岚市财政局位于江苏省。郜岚市财政局公告〔2026〕。";
+    let scan = t.inspect(text(original), "Mask");
+    let mask = &scan["mask"];
+    let terms = mask["candidates"].as_array().unwrap();
+    let low = mask["lowConfidenceCandidates"].as_array().unwrap();
+    assert!(terms.iter().any(|c| c["original"] == "郜岚市财政局"
+        && c["isPublicInstitution"] == true
+        && c["occurrenceCount"] == 1));
+    assert!(
+        terms
+            .iter()
+            .any(|c| c["original"] == "江苏省" && c["isRegion"] == true)
+    );
+    assert!(low.iter().any(|c| c["source"] == "ModelFusion"
+        && c["original"] == "郜岚"
+        && c["occurrenceCount"] == 2));
+    let result = select_all_and_export(&t, mask);
+    let masked = result["maskedText"].as_str().unwrap();
+    assert!(
+        !masked.contains("郜岚") && !masked.contains("市财政局") && !masked.contains("江苏"),
+        "{masked}"
+    );
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}
+
+fn select_all_and_export(t: &Test, mask: &Value) -> Value {
+    let mut args = export_args(mask);
+    let low = mask["lowConfidenceCandidates"].as_array().unwrap();
     for c in mask["candidates"].as_array().unwrap().iter().chain(low) {
         let plan = t.ok(
             "mask_plan_update",
@@ -983,13 +1052,7 @@ fn select_all_default_kept_then_export_and_restore() {
         );
         args["planVersion"] = plan["planVersion"].clone();
     }
-    let result = t.ok("quick_export_masked", args);
-    let masked = result["maskedText"].as_str().unwrap();
-    assert!(
-        !masked.contains("江苏") && !masked.contains("星河"),
-        "{masked}"
-    );
-    assert_eq!(t.save(text(masked))["restoredText"], original);
+    t.ok("quick_export_masked", args)
 }
 
 #[test]

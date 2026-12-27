@@ -196,72 +196,84 @@ fn select_all_overlapping_model_and_registered_terms_round_trip() {
             true,
         ),
     ] {
-        let text = format!("甲方：{phrase}。");
-        let mut p = Project::new("合成".into()).unwrap();
-        if !optional {
-            p.add(Kind::Organization, rule.into(), vec![]).unwrap();
-        }
-        let input = Input {
-            format: Format::Txt,
-            data: text.as_bytes(),
-            policy: &Policy::default(),
-        };
-        let ins = p.doc_inspect_files(&[input]).pop().unwrap().unwrap();
-        let mut plan = MaskPlan::new(&p).unwrap();
-        plan.include(ins.file, &ins.fragments).unwrap();
-        if optional {
-            assert!(
-                ins.fragments[0]
-                    .candidates
-                    .hits
-                    .iter()
-                    .any(|hit| matches!(hit.kind, "region" | "public"))
-            );
-            assert!(!plan.selected(rule));
-            plan.edit(plan.version(), PlanEdit::Toggle(rule.into(), true))
-                .unwrap();
-        }
-        let start = text.find(model).unwrap();
-        plan.record_model_hints(
-            &text,
-            vec![ModelLocation {
-                occurrence: Occurrence {
-                    file: ins.file,
-                    location: ins.fragments[0].location.clone(),
-                    word: model.into(),
-                    source: "ModelFusion",
-                    snippet: String::new(),
-                },
-                range: start..start + model.len(),
-                anchor: None,
-            }],
-        )
-        .unwrap();
-        plan.edit(
-            plan.version(),
-            PlanEdit::ConfirmHint(
-                model.into(),
-                LowConfidenceMeta {
-                    source: "ModelFusion",
-                    suggested_kind: Kind::Organization,
-                    suggested_form: Form::Full,
-                    linked_entity_original: None,
-                },
-            ),
-        )
-        .unwrap();
-        let result = plan
-            .preview(&p, &[input], &Options::default())
-            .unwrap()
-            .commit(&mut p)
-            .unwrap();
-        let masked = std::str::from_utf8(&result.files[0].data).unwrap();
-        assert!(!phrase.chars().any(|c| masked.contains(c)), "{masked}");
-        assert_eq!(
-            p.text_restore_inline(masked, Selection::default(), false)
-                .unwrap()
-                .data,
-            text.as_bytes()
-        );
+        check_overlap(phrase, rule, model, optional);
     }
+}
+
+#[test]
+fn crossing_overlap_preserves_control_characters_on_restore() {
+    for separator in ["\n", "\r\n", "\t"] {
+        // 词典命中「青屿示」，模型命中「屿示例」，合并后必须保留原始断行。
+        check_overlap(&format!("青{separator}屿示例"), "青屿示", "屿示例", false);
+    }
+}
+
+fn check_overlap(phrase: &str, rule: &str, model: &str, optional: bool) {
+    let text = format!("甲方：{phrase}。");
+    let mut p = Project::new("合成".into()).unwrap();
+    if !optional {
+        p.add(Kind::Organization, rule.into(), vec![]).unwrap();
+    }
+    let input = Input {
+        format: Format::Txt,
+        data: text.as_bytes(),
+        policy: &Policy::default(),
+    };
+    let ins = p.doc_inspect_files(&[input]).pop().unwrap().unwrap();
+    let mut plan = MaskPlan::new(&p).unwrap();
+    plan.include(ins.file, &ins.fragments).unwrap();
+    if optional {
+        assert!(
+            ins.fragments[0]
+                .candidates
+                .hits
+                .iter()
+                .any(|hit| matches!(hit.kind, "region" | "public"))
+        );
+        assert!(!plan.selected(rule));
+        plan.edit(plan.version(), PlanEdit::Toggle(rule.into(), true))
+            .unwrap();
+    }
+    let start = text.find(model).unwrap();
+    plan.record_model_hints(
+        &text,
+        vec![ModelLocation {
+            occurrence: Occurrence {
+                file: ins.file,
+                location: ins.fragments[0].location.clone(),
+                word: model.into(),
+                source: "ModelFusion",
+                snippet: String::new(),
+            },
+            range: start..start + model.len(),
+            anchor: None,
+        }],
+    )
+    .unwrap();
+    plan.edit(
+        plan.version(),
+        PlanEdit::ConfirmHint(
+            model.into(),
+            LowConfidenceMeta {
+                source: "ModelFusion",
+                suggested_kind: Kind::Organization,
+                suggested_form: Form::Full,
+                linked_entity_original: None,
+            },
+        ),
+    )
+    .unwrap();
+    let result = plan
+        .preview(&p, &[input], &Options::default())
+        .unwrap()
+        .commit(&mut p)
+        .unwrap();
+    let masked = std::str::from_utf8(&result.files[0].data).unwrap();
+    assert!(!phrase.chars().any(|c| masked.contains(c)), "{masked}");
+    assert_eq!(
+        p.text_restore_inline(masked, Selection::default(), false)
+            .unwrap()
+            .data,
+        text.as_bytes()
+    );
 }

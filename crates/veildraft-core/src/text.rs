@@ -21,9 +21,15 @@ impl ReplacementIndex {
         }
         let key = normalized(raw);
         if let std::collections::btree_map::Entry::Vacant(entry) = self.aliases.entry(key) {
-            project.add(crate::model::Kind::Sensitive, raw.to_owned(), vec![])?;
+            // 词表禁止控制字符。索引保留实际登记的词形，让 replace_hits
+            // 把含换行或制表符的原文记录为异体，供逐字还原。
+            let word = raw.chars().filter(|c| !c.is_control()).collect();
+            project.add(crate::model::Kind::Sensitive, word, vec![])?;
             let alias = &project.entities().last().ok_or(Error::Invalid)?.aliases[0];
-            entry.insert((alias.tag.clone().ok_or(Error::Invalid)?, raw.to_owned()));
+            entry.insert((
+                alias.tag.clone().ok_or(Error::Invalid)?,
+                alias.original.clone(),
+            ));
         }
         Ok(())
     }
