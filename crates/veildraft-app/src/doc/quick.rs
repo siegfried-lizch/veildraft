@@ -930,7 +930,7 @@ pub fn export(
                     regions.iter().any(|r| name.contains(r))
                 })
                 .map(|o| {
-                    json!({"original":o.word,"location":o.location,"snippet":o.snippet,
+                    json!({"original":o.word,"location":o.location,"partLabel":part_label(&o.location),"snippet":o.snippet,
                         "allowKey":null,"regionConflict":true})
                 })
                 .collect();

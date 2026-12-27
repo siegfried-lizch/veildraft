@@ -461,18 +461,25 @@ fun App(d: Desk, pick: (String) -> Unit) {
                 shape = shape,
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85).dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ProtectDialog(d.secure)
-                    Title(d.sheet, Ink, 20)
-                    Line()
-                    Panel(d)
-                    Act("关闭", Modifier.fillMaxWidth()) { d.sheet = "" }
+                ProtectDialog(d.secure)
+                if (d.sheet == "残留拦截核对") {
+                    DisposableEffect(d) {
+                        onDispose { if (d.sheet != "残留拦截核对") d.hits = emptyList() }
+                    }
+                    ResiduePanel(d.hits, { d.sheet = "" }, d::export)
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85).dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Title(d.sheet, Ink, 20)
+                        Line()
+                        Panel(d)
+                        Act("关闭", Modifier.fillMaxWidth()) { d.sheet = "" }
+                    }
                 }
             }
         }

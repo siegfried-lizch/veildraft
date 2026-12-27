@@ -1793,8 +1793,10 @@ fn part_label(part: &str) -> String {
         "演示文稿图表"
     } else if p.contains("comment") {
         "批注"
-    } else if p.contains("header") || p.contains("footer") {
-        "页眉页脚"
+    } else if p.contains("header") {
+        "页眉"
+    } else if p.contains("footer") {
+        "页脚"
     } else if p.contains("docprops") || p.contains("core.xml") || p.contains("app.xml") {
         "文档属性"
     } else if p.contains("chart") {
@@ -3254,6 +3256,12 @@ mod tests {
 
     #[test]
     fn part_labels_hide_paths() {
+        assert_eq!(part_label("word/document.xml"), "正文");
+        assert_eq!(part_label("word/header1.xml"), "页眉");
+        assert_eq!(part_label("word/footer2.xml"), "页脚");
+        assert_eq!(part_label("xl/sharedStrings.xml"), "工作表");
+        assert_eq!(part_label("ppt/slides/slide1.xml"), "幻灯片正文");
+        assert_eq!(part_label("custom/extra.xml"), "文档内部隐藏数据");
         assert_eq!(part_label("word/comments.xml"), "批注");
         assert_eq!(part_label("docProps/core.xml"), "文档属性");
         assert_eq!(part_label("xl/worksheets/sheet2.xml"), "工作表");

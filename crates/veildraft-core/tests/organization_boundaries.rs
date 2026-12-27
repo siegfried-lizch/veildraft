@@ -438,3 +438,107 @@ fn new_definitions_reject_generic_subjects() {
         &[],
     );
 }
+
+#[test]
+fn regional_company_shorthands_are_whole_and_reversible() {
+    for suffix in "集团 控股 实业 资本 资产 信托 租赁 保理 财险 寿险 城投 产投 产控 交投 建投 城建 国投 发投 旅投 水投 农投 科投 金控 港务 交控 轨交 水务 城发 产发 高新投 药业 医药 科技 电子 能源 电力 钢铁 化工 建材 置业 地产 航空 物流 环保 生物 光电 半导体 新材 智造 食品 酒业 乳业".split_whitespace() {
+        let name = format!("临川星屿{suffix}");
+        check(&name, &[(&name, "org")]);
+        let mut p = Project::new("合成".into()).unwrap();
+        p.register_detected(&name).unwrap();
+        let out = p.text_mask_inline(&name, &Options::default(), true).unwrap();
+        assert_eq!(out.data, "[公司A]".as_bytes(), "{name}");
+        assert_eq!(p.restore(&out.data).unwrap(), name.as_bytes());
+    }
+    for name in [
+        "云海港口集团",
+        "青江星屿控股",
+        "东洲高新产控",
+        "南城城投",
+        "临川瑞信药业",
+        "江苏XX控股",
+        "泰州星屿科技集团",
+        "盐城市霁岚星海云帆产投",
+    ] {
+        check(&format!("由{name}签署。"), &[(name, "org")]);
+    }
+    check(
+        "南城城投与东洲产投。",
+        &[("南城城投", "org"), ("东洲产投", "org")],
+    );
+    check(
+        "南城城投为东洲产投提供担保。",
+        &[("南城城投", "org"), ("东洲产投", "org")],
+    );
+    let nested = "霁云帆科技有限公司（以下简称“霁云帆”）。江苏霁云帆控股。";
+    let mut project = Project::new("合成".into()).unwrap();
+    let masked = project
+        .text_mask_inline(nested, &Options::default(), true)
+        .unwrap();
+    assert!(String::from_utf8_lossy(&masked.data).ends_with("。[公司B]。"));
+    assert_eq!(project.restore(&masked.data).unwrap(), nested.as_bytes());
+    let text =
+        "江苏、盐城、泰州、连云港。江苏星屿控股、盐城霁岚产控、泰州星屿药业、连云港霁岚港口集团。";
+    let mut p = Project::new("合成".into()).unwrap();
+    let opts = Options {
+        included_regions: ["江苏", "盐城", "泰州", "连云港"].map(String::from).into(),
+        ..Default::default()
+    };
+    let out = p.text_mask_inline(text, &opts, true).unwrap();
+    assert_eq!(
+        out.data,
+        "[地区A]、[地区B]、[地区C]、[地区D]。[公司A]、[公司B]、[公司C]、[公司D]。".as_bytes()
+    );
+    assert_eq!(p.restore(&out.data).unwrap(), text.as_bytes());
+}
+
+#[test]
+fn regional_shorthands_do_not_consume_public_or_generic_words() {
+    for suffix in [
+        "委员会",
+        "管理局",
+        "人民政府",
+        "财政局",
+        "法院",
+        "检察院",
+        "协会",
+        "大学",
+        "医院",
+        "发改委",
+        "行业协会",
+        "监督管理委员会",
+        " 大学",
+        " 管理局",
+    ] {
+        let text = format!("临川星屿科技{suffix}");
+        let mut p = Project::new("合成".into()).unwrap();
+        assert_eq!(
+            p.text_mask_inline(&text, &Options::default(), true)
+                .unwrap()
+                .data,
+            text.as_bytes(),
+            "{text}"
+        );
+    }
+    for text in [
+        "全省城投",
+        "全市港口",
+        "某省经济",
+        "某市辖区",
+        "某省内",
+        "地方国企",
+        "江苏经济",
+        "全省港口集团",
+        "省内企业控股",
+        "江苏省内城投平台",
+        "江苏城投债",
+        "浙江各地城投",
+        "江苏省国有资产监督管理委员会",
+        "江苏省财政局与当地城投",
+        "盐城水务管理局",
+        "南城城建局",
+        "江苏省属国有企业集团",
+    ] {
+        assert!(!recognize(text).iter().any(|h| h.kind == "org"), "{text}");
+    }
+}

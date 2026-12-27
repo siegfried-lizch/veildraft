@@ -339,6 +339,90 @@ fun Highlight(sample: Obj, after: Boolean) {
     )
 }
 
+internal data class ReleaseKey(val key: String, val tag: String, val restricted: Boolean)
+
+internal fun residueKeys(rows: List<ReleaseKey>): Set<String> {
+    // A single release applies to all occurrences of its tag.
+    val blocked = rows.filter { it.restricted || it.key.isBlank() }.flatMap { listOf(it.tag, it.key) }.toSet()
+    return rows.map { it.key }.toSet() - blocked
+}
+
+internal fun highlightedResidue(snippet: String, word: String) = buildAnnotatedString {
+    append(snippet)
+    if (word.isEmpty()) return@buildAnnotatedString
+    var start = snippet.indexOf(word)
+    while (start >= 0) {
+        val end = start + word.length
+        addStyle(SpanStyle(color = Seal, background = Pending, fontWeight = FontWeight.Bold), start, end)
+        start = snippet.indexOf(word, end)
+    }
+}
+
+@Composable
+fun ResiduePanel(hits: List<Obj>, close: () -> Unit, retry: (Set<String>) -> Unit) {
+    val keys = remember(hits) {
+        residueKeys(hits.map { hit ->
+            ReleaseKey(
+                hit.s("allowKey"), hit.s("matchedTag"),
+                hit.b("regionConflict") || hit.b("fromBlocklist") || hit.b("isAmount"),
+            )
+        })
+    }
+    var allow by remember(hits) { mutableStateOf(emptySet<String>()) }
+    Column(
+        Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Title("还有原文未替换", Ink, 20) }
+            Act("关闭", click = close)
+        }
+        Line()
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Body("你选了替换，但下面的词组里还留着原文。点「关闭」返回核对页，用「补词」添加完整名称后再导出。")
+            }
+            if (keys.isNotEmpty()) {
+                item {
+                    Note("请确认可公开。同一代号会在所有位置放行。")
+                    val all = allow == keys
+                    Act("全部确认公开", Modifier.fillMaxWidth(), on = all) {
+                        allow = if (all) emptySet() else keys
+                    }
+                }
+            }
+            items(hits) { hit ->
+                val word = hit.s("original")
+                val key = hit.s("allowKey")
+                Column(
+                    Modifier.fillMaxWidth().background(Sheet).border(1.dp, Rule).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Title(word) }
+                        Note(hit.s("partLabel").ifBlank { "文档内容" })
+                    }
+                    Text(highlightedResidue(hit.s("snippet"), word), color = Ink, fontSize = 15.sp)
+                    if (key in keys) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Note(key) }
+                            Act("确认公开", on = key in allow) {
+                                allow = if (key in allow) allow - key else allow + key
+                            }
+                        }
+                    } else {
+                        Note(if (hit.b("regionConflict")) "不能放行，请同时替换公共机构或保留地区名。" else "不能放行，请返回核对。", Danger)
+                    }
+                }
+            }
+        }
+        Line()
+        Act("放行并重试", Modifier.fillMaxWidth(), primary = true, enabled = allow.isNotEmpty()) {
+            retry(allow.intersect(keys))
+        }
+    }
+}
+
 @Composable
 fun ReviewPanel(d: Desk) {
     val row = d.focus
@@ -410,26 +494,6 @@ fun ReviewPanel(d: Desk) {
                     )
                 )
             }
-        }
-        "残留拦截核对" -> {
-            DisposableEffect(d) {
-                onDispose { if (d.sheet != "残留拦截核对") d.hits = emptyList() }
-            }
-            var allow by remember { mutableStateOf(emptySet<String>()) }
-            Note("仅可放行已确认的公开信息，同一代号的所有位置将一并放行。")
-            for (hit in d.hits) {
-                Title(hit.s("original"))
-                Note(hit.s("location"))
-                Body(hit.s("snippet"))
-                val key = hit.s("allowKey")
-                if (key.isNotEmpty()) {
-                    Note(key)
-                    Act("确认公开", on = key in allow) {
-                        allow = if (key in allow) allow - key else allow + key
-                    }
-                } else Note(if (hit.b("regionConflict")) "请联动替换公共机构或保留地区名" else "不可放行，请返回核对", Danger)
-            }
-            Act("放行并重试", enabled = allow.isNotEmpty()) { d.export(allow) }
         }
         "文档风险" -> {
             d.file?.optJSONObject("blockingError")?.let { Body(it.s("title"), Danger) }

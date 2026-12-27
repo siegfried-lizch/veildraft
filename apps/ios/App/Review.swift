@@ -285,6 +285,93 @@ struct MaskView: View {
     }
   }
 }
+// One release key covers every occurrence of its tag. A protected occurrence
+// must not become selectable through another row with the same tag.
+func residueKeys(_ hits: [Object]) -> Set<String> {
+  var keys = Set<String>()
+  var blocked = Set<String>()
+  for hit in hits {
+    let key = hit.str("allowKey")
+    if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || hit.yes("regionConflict") || hit.yes("fromBlocklist") || hit.yes("isAmount")
+    {
+      blocked.insert(hit.str("matchedTag"))
+      blocked.insert(key)
+    } else {
+      keys.insert(key)
+    }
+  }
+  return keys.subtracting(blocked)
+}
+
+func highlightedResidue(_ snippet: String, _ word: String) -> AttributedString {
+  var result = AttributedString()
+  guard !word.isEmpty else { return AttributedString(snippet) }
+  var rest = snippet[...]
+  while let range = rest.range(of: word, options: .literal) {
+    result += AttributedString(String(rest[..<range.lowerBound]))
+    var match = AttributedString(String(rest[range]))
+    match.foregroundColor = .seal
+    match.backgroundColor = .sand
+    match.inlinePresentationIntent = .stronglyEmphasized
+    result += match
+    rest = rest[range.upperBound...]
+  }
+  return result + AttributedString(String(rest))
+}
+
+struct ResiduePanel: View {
+  @EnvironmentObject var s: Store
+  @State private var allow = Set<String>()
+
+  var body: some View {
+    let keys = residueKeys(s.hits)
+    let chosen = allow.intersection(keys)
+    VStack(alignment: .leading, spacing: 12) {
+      Text("还有原文未替换").font(.heading)
+      Line()
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          Text("你选了替换，但下面的词组里还留着原文。点「完成」返回核对页，用「补词」添加完整名称后再导出。")
+          if !keys.isEmpty {
+            Text("请确认可公开。同一代号会在所有位置放行。").note()
+            Toggle("全部确认公开", isOn: Binding(
+              get: { chosen == keys }, set: { allow = $0 ? keys : [] }
+            )).frame(minHeight: 44)
+          }
+          ForEach(s.hits.indices, id: \.self) { i in
+            let hit = s.hits[i]
+            let key = hit.str("allowKey")
+            let word = hit.str("original")
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                Text(verbatim: word).font(.headline)
+                Spacer()
+                Text(verbatim: hit.str("partLabel").isEmpty ? "文档内容" : hit.str("partLabel")).note()
+              }
+              Text(highlightedResidue(hit.str("snippet"), word))
+              if keys.contains(key) {
+                Toggle("确认公开 " + key, isOn: Binding(
+                  get: { chosen.contains(key) },
+                  set: { on in
+                    if on { allow.insert(key) } else { allow.remove(key) }
+                  }
+                )).frame(minHeight: 44)
+              } else {
+                Text(hit.yes("regionConflict") ? "不能放行，请同时替换公共机构或保留地区名。" : "不能放行，请返回核对。")
+                  .warning()
+              }
+            }.padding(12).background(Color.sheet).border(Color.rule)
+          }
+        }
+      }
+      Line()
+      Button("放行并重试") { s.export(allow: chosen) }.mainAction()
+        .disabled(chosen.isEmpty).padding(.bottom, 8)
+    }.tint(.seal)
+  }
+}
+
 struct ReviewPanel: View {
   @EnvironmentObject var s: Store
   let panel: Panel
@@ -292,33 +379,9 @@ struct ReviewPanel: View {
   @State var kind = "Company"
   @State var target = ""
   @State var form = "Short"
-  @State var allow = Set<String>()
   @State var scale = false
   var body: some View {
     switch panel {
-    case .residue:
-      Text("残留拦截核对").font(.heading)
-      Text("仅可放行已确认的公开信息，同一代号的所有位置将一并放行。")
-      ForEach(s.hits.indices, id: \.self) { i in
-        let hit = s.hits[i]
-        let key = hit.str("allowKey")
-        Text(verbatim: hit.str("original")).font(.headline)
-        Text(verbatim: hit.str("location")).note()
-        Text(verbatim: hit.str("snippet"))
-        if !key.isEmpty {
-          Toggle(
-            "确认公开 " + key,
-            isOn: Binding(
-              get: { allow.contains(key) },
-              set: { on in
-                if on { allow.insert(key) } else { allow.remove(key) }
-              }))
-        } else {
-          Text(hit.yes("regionConflict") ? "请联动替换公共机构或保留地区名" : "不可放行，请返回核对").warning()
-        }
-        Dot()
-      }
-      Button("放行并重试") { s.export(allow: allow) }.disabled(allow.isEmpty)
     case .risk:
       Text("文档风险处理").font(.heading)
       ForEach(s.risks.indices, id: \.self) { i in risk(s.risks[i]) }

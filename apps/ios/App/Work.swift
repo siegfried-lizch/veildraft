@@ -108,10 +108,14 @@ struct Work: View {
                 Spacer()
                 Button("完成") { s.panel = nil }
               }.padding(.horizontal, 16)
-              ScrollView { PanelView(panel: p).padding(.horizontal, 16) }
-            }.background(Color.paper).presentationDetents([
-              .fraction(0.60), .fraction(0.85),
-            ]).presentationCornerRadius(3)
+              if p == .residue {
+                ResiduePanel().padding(.horizontal, 16)
+              } else {
+                ScrollView { PanelView(panel: p).padding(.horizontal, 16) }
+              }
+            }.background(Color.paper)
+              .presentationDetents(p == .residue ? [.large] : [.fraction(0.60), .fraction(0.85)])
+              .presentationCornerRadius(3)
           }
         }.preferredColorScheme(.light).foregroundStyle(Color.ink).tint(.ink).buttonStyle(Small())
       }

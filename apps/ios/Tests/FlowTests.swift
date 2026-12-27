@@ -79,6 +79,19 @@ final class FlowTests: XCTestCase {
     XCTAssertFalse(masked.isEmpty || masked.contains("江苏") || masked.contains("星河"))
     s.reset()
   }
+  func testResidueReleaseScope() {
+    let hits: [Object] = [
+      ["allowKey": "A"], ["allowKey": "A"], ["allowKey": " "], ["allowKey": NSNull()],
+      ["allowKey": "B", "regionConflict": true], ["allowKey": "C", "isAmount": true],
+      ["allowKey": "D", "fromBlocklist": true], ["allowKey": "E"], ["matchedTag": "E"],
+    ]
+    XCTAssertEqual(residueKeys(hits), ["A"])
+    let snippet = "📎青江与青江"
+    let text = highlightedResidue(snippet, "青江")
+    XCTAssertEqual(String(text.characters), snippet)
+    XCTAssertEqual(text.runs.filter { $0.backgroundColor != nil }.count, 2)
+  }
+
   @MainActor func testRegionReview() async throws {
     let s = Store()
     s.start()

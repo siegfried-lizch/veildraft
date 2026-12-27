@@ -1,6 +1,38 @@
 import XCTest
 
 final class Interaction: XCTestCase {
+  @MainActor func testResiduePanel() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+    editor.typeText("江苏、浙江、安徽。江苏霁岚云帆、浙江星屿云帆、安徽云岚星帆。")
+    app.buttons["开始识别"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["一键脱敏"].waitForExistence(timeout: 20))
+    app.buttons["全选"].firstMatch.tap()
+    app.buttons["一键脱敏"].firstMatch.tap()
+    let retry = app.buttons["放行并重试"].firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 15))
+    XCTAssertFalse(retry.isEnabled)
+    let all = app.switches["全部确认公开"].firstMatch
+    XCTAssertTrue(all.isHittable)
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "残留核对"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let y = retry.frame.midY
+    app.scrollViews.allElementsBoundByIndex.last?.swipeUp()
+    XCTAssertEqual(retry.frame.midY, y, accuracy: 2)
+    app.scrollViews.allElementsBoundByIndex.last?.swipeDown()
+    all.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    XCTAssertTrue(retry.isEnabled)
+    all.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    XCTAssertFalse(retry.isEnabled)
+    app.buttons["完成"].firstMatch.tap()
+  }
+
   @MainActor func testToggleKeepsPosition() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

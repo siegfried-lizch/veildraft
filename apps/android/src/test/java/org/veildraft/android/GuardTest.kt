@@ -9,6 +9,20 @@ class GuardTest {
     private val src = File("src/main/java/org/veildraft/android")
 
     @Test
+    fun releaseOnlyEligibleTagsAndHighlightAllMatches() {
+        val rows = listOf(
+            ReleaseKey("A", "A", false), ReleaseKey("A", "A", false),
+            ReleaseKey("B", "B", true), ReleaseKey(" ", "", false),
+            ReleaseKey("C", "C", false), ReleaseKey("", "C", false),
+        )
+        assertEquals(setOf("A"), residueKeys(rows))
+        val text = highlightedResidue("📎青江与青江", "青江")
+        assertEquals("📎青江与青江", text.text)
+        assertEquals(listOf(2, 5), text.spanStyles.map { it.start })
+        assertTrue(highlightedResidue("正文", "").spanStyles.isEmpty())
+    }
+
+    @Test
     fun previewHighlightsOnlyCompleteReplacementTags() {
         val tags = listOf("[公司AB简称2异体1]", "[原文2]", "[比率3]", "[金额1]", "[地区A]")
         val text = tags.joinToString(" ，") + "[公司A非代号][数值1"
