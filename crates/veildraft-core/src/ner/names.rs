@@ -631,23 +631,31 @@ fn field_start(text: &str, pos: usize) -> bool {
 // infrastructure platforms may omit the trade name altogether.
 static COMPANY_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
-        r"^(?:[一-龥A-Za-z0-9&&[^的与及由向在对和为是或]]{1,6}(?:集团|控股|实业|资本|资产|信托|租赁|保理|财险|寿险)",
-        r"|[一-龥A-Za-z0-9&&[^的与及由向在对和为是或]]{2,6}(?:",
+        r"^(?:[一-龥A-Za-z&&[^的与及由向在对和为是或年]]{1,6}(?:集团|控股|实业|资本|资产|信托|租赁|保理|财险|寿险)",
+        r"|[一-龥&&[^的与及由向在对和为是或年]]{2,4}(?:",
         r"药业|医药|科技|电子|能源|电力|钢铁|化工|建材|置业|地产|航空|物流|环保|生物|光电|半导体|新材|智造|食品|酒业|乳业)",
-        r"|[一-龥A-Za-z0-9&&[^的与及由向在对和为是或]]{0,6}(?:城投|产投|产控|交投|建投|城建|国投|发投|旅投|水投|农投|科投|金控|港务|交控|轨交|水务|城发|产发|高新投))",
+        r"|[一-龥A-Za-z&&[^的与及由向在对和为是或年]]{0,6}(?:城投|产投|产控|交投|建投|城建|国投|发投|旅投|水投|农投|科投|金控|港务|交控|轨交|水务|城发|产发|高新投))",
         r"(?:控股集团|控股|集团)?"
     ))
 });
 static NON_NAME: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         "政府|财政|法院|检察|委员会|管理局|协会|大学|医院|学校|机关|发改委|监管|公安|国资委|金融局|税务局|",
-        "全省|全市|全县|某省|某市|地区|区域|企业|各地|各类|省内|市内|境内|省属|市属|",
-        "经济|行业|相关|当地|支持|推动|设立|发展了|以及|国企|本地|国有资产|国有资本|辖区|市政建设"
+        "全省|全市|全区|全县|省级|市级|区级|县级|某省|某市|地区|区域|企业|各地|各类|省内|市内|境内|省属|市属|",
+        "经济|行业|相关|当地|支持|推动|设立|以及|国企|本地|国有资产|国有资本|辖区|市政建设"
+    ))
+});
+// Match only after the place name: e.g. the last two characters of 盐城市
+// are part of the place, not the generic modifier 城市.
+static POLICY_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        "发展|推进|培育|打造|布局|建设|加快|大力|积极|着力|重点|持续|壮大|统筹|深化|改革|盛产|传统|形成|",
+        "促进|鼓励|加强|完善|实施|开展|提升|优化|平台|南部|北部|东部|西部|中部|沿海|城市|地方"
     ))
 });
 static AFTER_NAME: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"^(?:$|[^\p{Han}A-Za-z0-9]|与|和|及|向|为|由|的|于|已|拟|将|是|在|等|或|作为|持有|签署|发行|发布|提供|成立|完成|负责|申请|出具|支付|投资于|旗下|董事|股东|公告|获得|收到|分别|本期|债券)",
+        r"^(?:$|[^\p{Han}A-Za-z0-9]|与|和|及|向|为|由|的|于|已|拟|将|是|在|等|或|作为|持有|签署|发行|发布|提供|成立|完成|负责|申请|出具|支付|投资于|旗下|董事|股东|公告|获得|收到|分别|本期|债券|诉称|答辩|认为|主张|负责人|公司|称|指出|表示)",
     )
 });
 
@@ -676,6 +684,14 @@ fn company_end(text: &str, prefix: std::ops::Range<usize>) -> Option<usize> {
     if rest.starts_with(['内', '外']) {
         return None;
     }
+    // Do not count an administrative suffix as the first trade-name character
+    // when the gazetteer also supplies the full prefix.
+    if let Some(suffix @ ('省' | '市' | '区' | '县')) = rest.chars().next() {
+        let full = &text[prefix.start..prefix.end + suffix.len_utf8()];
+        if super::region::company_prefixes(full).any(|r| r == (0..full.len())) {
+            return None;
+        }
+    }
     let tail = COMPANY_TAIL.find(rest)?;
     let end = prefix.end + tail.end();
     // A layout space before an institutional suffix is not a company boundary.
@@ -685,6 +701,7 @@ fn company_end(text: &str, prefix: std::ops::Range<usize>) -> Option<usize> {
         )
     });
     if NON_NAME.is_match(&text[prefix.start..end])
+        || POLICY_WORDS.is_match(tail.as_str())
         || !AFTER_NAME.is_match(&text[end..])
         || PUBLIC_TAIL.is_match(&text[end..])
     {

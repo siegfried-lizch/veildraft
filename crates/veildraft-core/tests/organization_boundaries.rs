@@ -542,3 +542,52 @@ fn regional_shorthands_do_not_consume_public_or_generic_words() {
         assert!(!recognize(text).iter().any(|h| h.kind == "org"), "{text}");
     }
 }
+
+#[test]
+fn regional_policy_sentences_are_not_issuers() {
+    for text in [
+        "盐城市大力发展新能源，推动产业升级。",
+        "近年来，江苏重点发展物流、化工等产业。",
+        "泰州市着力推进城建，完善基础设施。",
+        "广东积极布局半导体",
+        "江苏统筹推进城建",
+        "安徽深化改革国投",
+        "江苏省级平台控股",
+        "江苏南部城市集团",
+        "四川盛产酒业",
+        "苏州传统丝绸食品",
+        "江苏2023年城投",
+        "江苏2023城投",
+        "江苏年度城投",
+        "广东加快培育电子",
+        "临川霁岚星屿帆药业",
+        "临川AB药业",
+        "盐城市霁药业",
+        "江苏省级城投",
+    ] {
+        assert!(!recognize(text).iter().any(|h| h.kind == "org"), "{text}");
+        let mut project = Project::new("合成".into()).unwrap();
+        let masked = project
+            .text_mask_inline(text, &Options::default(), true)
+            .unwrap();
+        assert_eq!(masked.data, text.as_bytes(), "{text}");
+    }
+}
+
+#[test]
+fn regional_issuers_end_before_litigation_and_business_terms() {
+    let text = "原告临川瑞信药业诉称，被告东洲高新产控答辩。";
+    check(text, &[("临川瑞信药业", "org"), ("东洲高新产控", "org")]);
+    let mut project = Project::new("合成".into()).unwrap();
+    let masked = project
+        .text_mask_inline(text, &Options::default(), true)
+        .unwrap();
+    assert_eq!(masked.data, "原告[公司A]诉称，被告[公司B]答辩。".as_bytes());
+    assert_eq!(project.restore(&masked.data).unwrap(), text.as_bytes());
+    for tail in ["认为", "主张", "负责人", "公司", "称", "指出", "表示"] {
+        check(
+            &format!("盐城市霁岚星屿药业{tail}。"),
+            &[("盐城市霁岚星屿药业", "org")],
+        );
+    }
+}
