@@ -120,12 +120,42 @@ pub fn page<'a>(
     render(blocks, terms, project, request, None)
 }
 
+struct Mark<'a> {
+    span: Range<usize>,
+    tag: Option<&'a String>,
+    state: State,
+}
+
+// 在原文坐标里处理重叠，最后一次性转为 UTF-16，避免逐条重扫长段落。
+fn combine_marks(mut marks: Vec<Mark<'_>>) -> Vec<Mark<'_>> {
+    marks.sort_by_key(|m| (m.span.start, std::cmp::Reverse(m.span.end)));
+    let mut out = Vec::<Mark>::with_capacity(marks.len());
+    for mark in marks {
+        if let Some(prev) = out.last_mut()
+            && mark.span.start < prev.span.end
+        {
+            if mark.state == WillMask {
+                if prev.state == WillMask && mark.span.end > prev.span.end {
+                    // 交叉区间合并后会分配新代号，不能显示任一短词的代号。
+                    prev.span.end = mark.span.end;
+                    prev.tag = None;
+                } else if prev.state == NeedsReview {
+                    *prev = mark;
+                }
+            }
+        } else {
+            out.push(mark);
+        }
+    }
+    out
+}
+
 struct Positions<'a> {
     plan: &'a MaskPlan,
     lines: BTreeMap<usize, Vec<(&'a str, Range<usize>)>>,
 }
 
-/// 逐段回切扫描位置。分行显示时只高亮被命中的那部分，不把同名词扩散到整页。
+/// 全文匹配已提示的词，再把跨行命中切回各行的字节范围。
 pub fn scan_page<'a>(
     fragments: impl Iterator<Item = (&'a str, &'a str)> + Clone,
     file: Fingerprint,
@@ -140,36 +170,38 @@ pub fn scan_page<'a>(
     if plan.model_sites.is_empty() {
         return page(blocks, terms, project, request);
     }
-    let mut by_location = BTreeMap::<_, Vec<_>>::new();
-    for (key, sites) in &plan.model_sites {
-        for site in sites.iter().filter(|s| s.occurrence.file == file) {
-            by_location
-                .entry(site.occurrence.location.as_str())
-                .or_default()
-                .push((key.as_str(), site));
-        }
+    if !plan.contains_file(file) {
+        return Err(Error::Stale);
     }
+    let matcher = plan.model_matcher();
     let mut positions = Positions {
         plan,
         lines: BTreeMap::new(),
     };
     let mut line = 0;
-    for (loc, text) in fragments {
-        if let Some(sites) = by_location.get(loc) {
-            let hash: Fingerprint = Sha256::digest(text.as_bytes()).into();
+    for (_, text) in fragments {
+        let sites = matcher(text);
+        if !sites.is_empty() {
             let starts: Vec<_> = std::iter::once(0)
                 .chain(text.match_indices('\n').map(|(i, _)| i + 1))
                 .collect();
-            for &(key, s) in sites.iter().filter(|(_, s)| s.text_hash == hash) {
-                let idx = starts.partition_point(|&start| start <= s.range.start) - 1;
+            for hit in sites {
+                let range = hit.start..hit.end;
+                let Some((key, _)) = plan
+                    .model_sites
+                    .get_key_value(&normalized(&text[range.clone()]))
+                else {
+                    continue;
+                };
+                let idx = starts.partition_point(|&start| start <= range.start) - 1;
                 for (i, &start) in starts
                     .iter()
                     .enumerate()
                     .skip(idx)
-                    .take_while(|(_, start)| **start < s.range.end)
+                    .take_while(|(_, start)| **start < range.end)
                 {
                     let end = starts.get(i + 1).map_or(text.len(), |n| n - 1);
-                    let range = s.range.start.max(start) - start..s.range.end.min(end) - start;
+                    let range = range.start.max(start) - start..range.end.min(end) - start;
                     if !range.is_empty() {
                         positions
                             .lines
@@ -309,47 +341,42 @@ fn render<'a>(
         // 与识别管线使用同一字形边界表，NFKC 展开后不能只高亮半个字形。
         let (folded, map) = crate::ner::normalize(text);
         let compact = crate::ner::Compact::new(&folded);
-        let mut highlights: Vec<_> = matcher
+        let mut marks: Vec<_> = matcher
             .find_iter(&compact.text)
             .filter_map(|m| {
                 let span =
                     map[compact.original(m.start())]?..map[compact.original(m.end() - 1) + 1]?;
                 let (tag, state) = styles[m.pattern().as_usize()];
+                Some(Mark { span, tag, state })
+            })
+            .collect();
+        if let Some(sites) = positions.as_ref().and_then(|p| p.lines.get(&block_index)) {
+            for (key, span) in sites {
+                if let Some(&(tag, state)) = scoped.get(key)
+                    && text.get(span.clone()).is_some()
+                {
+                    marks.push(Mark {
+                        span: span.clone(),
+                        tag,
+                        state,
+                    });
+                }
+            }
+            marks = combine_marks(marks);
+        }
+        let highlights = marks
+            .into_iter()
+            .map(|Mark { span, tag, state }| {
                 let Range { start, end } = cur.range(text, span.clone());
-                Some(Highlight {
+                Highlight {
                     start,
                     end,
                     original: &text[span],
                     tag: tag.cloned(),
                     state,
-                })
+                }
             })
             .collect();
-        if let Some(sites) = positions.as_ref().and_then(|p| p.lines.get(&block_index)) {
-            for (key, span) in sites {
-                let Some(&(tag, state)) = scoped.get(key) else {
-                    continue;
-                };
-                let Some(original) = text.get(span.clone()) else {
-                    continue;
-                };
-                let start = text[..span.start].encode_utf16().count();
-                let end = start + original.encode_utf16().count();
-                if state == WillMask {
-                    highlights.retain(|h| h.end <= start || h.start >= end);
-                } else if highlights.iter().any(|h| h.start < end && start < h.end) {
-                    continue;
-                }
-                highlights.push(Highlight {
-                    start,
-                    end,
-                    original,
-                    tag: tag.cloned(),
-                    state,
-                });
-            }
-            highlights.sort_by_key(|h| h.start);
-        }
         page.blocks.push(Section {
             block_index,
             location,

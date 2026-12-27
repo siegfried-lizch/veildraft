@@ -135,7 +135,6 @@ impl Scan {
             ),
         };
         let manual = match &edit {
-            PlanEdit::ConfirmHint(_, hint) if hint.source == "ModelFusion" => None,
             PlanEdit::ConfirmHint(word, _)
             | PlanEdit::AddTerm(word, _)
             | PlanEdit::RenameFull(_, word, _) => Some(word.clone()),
@@ -148,6 +147,12 @@ impl Scan {
         }
         let mut locations = Vec::new();
         if let Some(word) = &manual {
+            let model = match &edit {
+                PlanEdit::ConfirmHint(_, hint) if hint.source == "ModelFusion" => {
+                    self.plan.model_context(word)
+                }
+                _ => None,
+            };
             let hashes: BTreeMap<_, _> = self
                 .files
                 .iter()
@@ -157,12 +162,20 @@ impl Scan {
                 let Some(&file) = hashes.get(id) else {
                     continue;
                 };
-                for range in veildraft_core::ner::matching_ranges(text.text(), word) {
+                let ranges = match &model {
+                    Some(matches) => matches(text.text()),
+                    None => veildraft_core::ner::matching_ranges(text.text(), word),
+                };
+                for range in ranges {
                     locations.push(document::Occurrence {
                         file,
                         word: text.text()[range.clone()].into(),
                         location: location.clone(),
-                        source: "manual",
+                        source: if model.is_some() {
+                            "ModelFusion"
+                        } else {
+                            "manual"
+                        },
                         snippet: snippet(text.text(), range.start, range.end),
                     });
                 }

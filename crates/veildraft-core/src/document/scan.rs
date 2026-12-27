@@ -239,18 +239,6 @@ impl Gate {
                     *v = (*v).max(n);
                 }
             };
-        search(path, false, true, false, &[]);
-        search(
-            &String::from_utf8_lossy(data),
-            decoded.is_none()
-                && !office::xml_part(path)
-                && !matches!(path, "ZIP" | "PDF")
-                && !office::image(path)
-                && std::str::from_utf8(data).is_ok(),
-            false,
-            true,
-            &[],
-        );
         if path == "ZIP" && (!self.regions.is_empty() || !self.numbers.is_empty()) {
             let archive =
                 zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| Error::Document)?;
@@ -274,13 +262,16 @@ impl Gate {
         if decoded.is_none() && (office::xml_part(path) || data.starts_with(b"<")) {
             let xml = std::str::from_utf8(data).map_err(|_| Error::Document)?;
             let doc = office::parse(xml)?;
-            let mut joined = String::new();
+            // 首个摘要优先取跨 run 的可读正文。节点、属性、注释和原始字节仍逐一核查。
+            let joined: String = doc
+                .descendants()
+                .filter(|n| n.is_text())
+                .filter_map(|n| n.text())
+                .collect();
+            search(&joined, false, true, false, &[]);
             for n in doc.descendants() {
                 if n.is_text() || n.is_comment() {
                     let s = n.text().unwrap_or("");
-                    if n.is_text() {
-                        joined.push_str(s)
-                    }
                     let formula = n.parent().is_some_and(|p| p.tag_name().name() == "f");
                     if formula {
                         // 行列坐标并非数值常量，不能把 $B$3 当作金额 3。
@@ -355,8 +346,19 @@ impl Gate {
                     );
                 }
             }
-            search(&joined, false, true, false, &[]);
         }
+        search(path, false, true, false, &[]);
+        search(
+            &String::from_utf8_lossy(data),
+            decoded.is_none()
+                && !office::xml_part(path)
+                && !matches!(path, "ZIP" | "PDF")
+                && !office::image(path)
+                && std::str::from_utf8(data).is_ok(),
+            false,
+            true,
+            &[],
+        );
         for (i, count) in counts {
             let (tag, entity, original) = &self.items[i];
             self.hits.push(Leak {

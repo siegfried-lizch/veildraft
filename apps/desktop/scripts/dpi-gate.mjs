@@ -808,7 +808,7 @@ const SCENES = [
       const tags = new Set([...low.querySelectorAll('[data-row] span[title]')].map((t) => t.innerText.trim()));
       for (const t of ['疑似人名', '疑似机构', '疑似简称', '疑似地址', '疑似证券简称', '疑似公共机构']) if (!tags.has(t)) f.push('低置信缺少类别：' + t);
       const notes = [...low.querySelectorAll('[data-hint-note]')].map((n) => n.innerText.trim());
-      if (!notes.includes('可能是人名，勾选后按此范围替换') || !notes.some((n) => n.startsWith('关联：'))) f.push('冲突备选或关联全称缺少说明：' + notes.join('|'));
+      if (!notes.includes('可能是人名，勾选后全文替换') || !notes.some((n) => n.startsWith('关联：'))) f.push('冲突备选或关联全称缺少说明：' + notes.join('|'));
       if ([...low.querySelectorAll('[data-row] input')].some((i) => i.checked)) f.push('低置信提示不应默认勾选');
       const region = sec.querySelector('[data-group="region"]');
       if (region && region.querySelector('[data-row][aria-label^="合成市财政局，"]')) f.push('疑似公共机构不应在地区名分组');

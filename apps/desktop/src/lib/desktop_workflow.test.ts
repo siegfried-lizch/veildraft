@@ -8,7 +8,7 @@ const term = (original: string, extra: Partial<PlanTermDto> = {}): PlanTermDto =
 const plan = (entities: MaskPlanDto["entities"]): MaskPlanDto => ({ planVersion: 2, entities });
 const hint = (id: string, original: string, badge: ReviewBadgeKind, extra: Partial<DetectedCandidateDto> = {}): DetectedCandidateDto => ({
   candidateId: id, source: "ModelFusion", suggestedKind: "Organization", suggestedForm: "Full", original, occurrenceCount: 1, samples: [], needsReview: false,
-  confidence: "Low", defaultSelected: false, reviewBadge: badge, reason: "本地模型提示，勾选后才替换", ...extra,
+  confidence: "Low", defaultSelected: false, reviewBadge: badge, reason: "本地模型提示，勾选后全文替换", ...extra,
 });
 const region = (original: string, selected = false) => ({ entityId: `r-${original}`, kind: "Region" as const, full: original, terms: [term(original, { selected, previewTag: "[地区A]" })] });
 

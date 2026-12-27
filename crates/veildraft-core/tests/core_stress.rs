@@ -213,6 +213,15 @@ fn collision_and_overlap() {
     }
 }
 
+fn visible(xml: &str) -> String {
+    roxmltree::Document::parse(xml)
+        .unwrap()
+        .descendants()
+        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "t" | "delText"))
+        .filter_map(|n| n.text())
+        .collect::<String>()
+}
+
 fn word_case(depth: usize, cut: usize) {
     let runs = |s: &str| {
         let n = s
@@ -250,14 +259,6 @@ fn word_case(depth: usize, cut: usize) {
         let source = part(&data, path);
         let hidden = part(&masked, path);
         let restored = part(&back, path);
-        let visible = |xml: &str| {
-            roxmltree::Document::parse(xml)
-                .unwrap()
-                .descendants()
-                .filter(|n| n.is_element() && matches!(n.tag_name().name(), "t" | "delText"))
-                .filter_map(|n| n.text())
-                .collect::<String>()
-        };
         assert_eq!(visible(&source), visible(&restored), "{path}");
         assert!(!visible(&hidden).contains(FULL));
         if path == DOC {
@@ -640,4 +641,118 @@ fn escaped_edit_boundaries_keep_untouched_xml() {
     let (hidden, back) = roundtrip(Format::Docx, &data);
     assert!(part(&hidden, DOC).contains("甲&#38;[公司A]&#x26;[人员A]&#13;乙"));
     assert!(part(&back, DOC).contains("甲&#38;虚构Q7样本&#x26;沈虚甲&#13;乙"));
+}
+
+#[test]
+fn model_hint_masks_unpredicted_occurrences_and_restores_text() {
+    use veildraft_core::{
+        document::{LowConfidenceMeta, MaskPlan, ModelLocation, Occurrence, PlanEdit},
+        model::Form,
+    };
+    let first = "24星屿01、星屿集团。";
+    let later = "（2）24星屿01，由星屿集团提供担保。";
+    let word = docx(&format!(
+        "<w:p><w:r><w:t>{first}</w:t></w:r></w:p><w:p><w:r><w:t>{later}</w:t></w:r></w:p>"
+    ));
+    for (format, data) in [
+        (Format::Docx, word),
+        (Format::Txt, format!("{first}\n{later}").into_bytes()),
+    ] {
+        let mut p = Project::new("合成".into()).unwrap();
+        let policy = policy();
+        let src = input(format, &data, &policy);
+        let ins = p.doc_inspect_files(&[src]).pop().unwrap().unwrap();
+        let mut plan = MaskPlan::new(&p).unwrap();
+        plan.include(ins.file, &ins.fragments).unwrap();
+        let f = ins
+            .fragments
+            .iter()
+            .find(|f| f.text.contains(first))
+            .unwrap();
+        for (word, kind) in [
+            ("24星屿01", Kind::Identifier),
+            ("星屿集团", Kind::Organization),
+        ] {
+            let start = f.text.find(word).unwrap();
+            plan.record_model_hints(
+                &f.text,
+                vec![ModelLocation {
+                    occurrence: Occurrence {
+                        file: ins.file,
+                        location: f.location.clone(),
+                        word: word.into(),
+                        source: "ModelFusion",
+                        snippet: first.into(),
+                    },
+                    range: start..start + word.len(),
+                    anchor: None,
+                }],
+            )
+            .unwrap();
+            plan.edit(
+                plan.version(),
+                PlanEdit::ConfirmHint(
+                    word.into(),
+                    LowConfidenceMeta {
+                        source: "ModelFusion",
+                        suggested_kind: kind,
+                        suggested_form: Form::Full,
+                        linked_entity_original: None,
+                    },
+                ),
+            )
+            .unwrap();
+        }
+        let out = plan
+            .preview(&p, &[src], &Options::default())
+            .unwrap()
+            .commit(&mut p)
+            .unwrap()
+            .files
+            .remove(0);
+        let masked = if format == Format::Docx {
+            part(&out.data, DOC)
+        } else {
+            String::from_utf8(out.data.clone()).unwrap()
+        };
+        assert!(!masked.contains("星屿"));
+        for word in ["24星屿01", "星屿集团"] {
+            assert_eq!(masked.matches(&plan.tag(word).unwrap()).count(), 2);
+        }
+        let restored = p
+            .doc_save_restored(input(format, &out.data, &policy), Selection::default())
+            .unwrap()
+            .data;
+        if format == Format::Docx {
+            assert_eq!(visible(&part(&restored, DOC)), visible(&part(&data, DOC)));
+        } else {
+            assert_eq!(restored, data);
+        }
+    }
+}
+
+#[test]
+fn word_residue_prefers_readable_text_without_losing_hidden_hits() {
+    let mut p = Project::new("合成".into()).unwrap();
+    for name in ["星屿集团", "霁岚属性", "云帆注释", "藏屿内容"] {
+        p.add(Kind::Sensitive, name.into(), vec![]).unwrap();
+    }
+    let data = docx(
+        r#"<w:p secret="霁岚属性"><!--云帆注释--><w:r><w:t>担保方为</w:t></w:r><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>星屿集团。</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>藏屿内容</w:t></w:r></w:p>"#,
+    );
+    let hits = p.doc_scan_residue(Format::Docx, &data).unwrap();
+    for name in ["霁岚属性", "云帆注释", "藏屿内容"] {
+        assert!(hits.iter().any(|h| h.part == DOC && h.original == name));
+    }
+    let hit = hits
+        .iter()
+        .find(|h| h.part == DOC && h.original == "星屿集团")
+        .unwrap();
+    assert!(
+        hit.snippet.contains("担保方为星屿集团。")
+            && !hit.snippet.contains("<w:")
+            && !hit.snippet.contains("</w:"),
+        "{}",
+        hit.snippet
+    );
 }

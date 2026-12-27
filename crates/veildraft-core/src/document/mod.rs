@@ -610,7 +610,7 @@ impl Project {
             plans.push((input, hash, plan));
         }
         next.batch_allow(allow);
-        let sites = mask.selected_sites(options);
+        let model_words = mask.selected_model_words(options);
         for (word, meta) in &options.confirmed_hints {
             if excluded.contains(&normalized(word)) || next.rules().allowed(word) {
                 return Err(Error::conflict(crate::ConflictKind::Selection));
@@ -619,11 +619,7 @@ impl Project {
                 if !mask.has_model_word(word) {
                     return Err(Error::Invalid);
                 }
-                if !plans.iter().any(|(_, file, _)| {
-                    sites
-                        .get(file)
-                        .is_some_and(|m| m.values().flatten().any(|s| s.occurrence.word == *word))
-                }) {
+                if !model_words.contains(&normalized(word)) {
                     continue;
                 }
             } else if !plans
@@ -676,25 +672,20 @@ impl Project {
                 next.add(crate::model::Kind::Person, name.clone(), vec![])?;
             }
         }
-        // 确认产生的词条仅用于标签与还原，不参加本批全篇匹配。
         let mut index = crate::text::ReplacementIndex::new(&next);
-        if !sites.is_empty() {
-            let mut lookup = next.clone();
-            let mut allow = lookup.rules().allow.clone();
-            for site in sites.values().flat_map(|v| v.values()).flatten() {
-                allow.insert(normalized(&site.occurrence.word));
-            }
-            lookup.batch_allow(allow);
-            index.detection.restrict_dictionary(&lookup);
-        }
+        let model_matches = (!model_words.is_empty()).then(|| {
+            let selected = index.detection.separate_model_words(&model_words);
+            crate::ner::model_matcher(selected, &next.rules().allow)
+        });
         let mut texts = vec![];
         let mut registry = numeric::Registry::new(&next);
         for (_, file, plan) in &mut plans {
             for (i, b) in plan.blocks.iter_mut().enumerate() {
                 yield_batch(i);
                 let mut hits = index.detection.registered_hits(&b.text);
-                if let Some(locations) = sites.get(file).and_then(|m| m.get(b.location.as_str())) {
-                    mask_plan::correct_hits(&b.text, &mut hits, locations)?;
+                if let Some(matches) = &model_matches {
+                    hits.extend(matches(&b.text));
+                    mask_plan::correct_hits(&mut hits)?;
                     for hit in hits.iter().filter(|h| h.kind == "merged") {
                         index.register_overlap(&mut next, &b.text[hit.start..hit.end])?;
                     }

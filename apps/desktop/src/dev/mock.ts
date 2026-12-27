@@ -177,7 +177,7 @@ const regionCands = (): T.DetectedCandidateDto[] => {
 };
 const REGION_LINE = "标的资产位于星棠市云岫区，募集资金投向星棠市、云岫区及合成市辖内基础设施，由星棠市统筹，青梧县配套。";
 /** 本地模型提示（模型就绪才有）：默认不勾选，进「低置信」核对区。sixHints=1 再给齐六类提示 + 冲突备选 + 规则简称提示。 */
-const MODEL_HINT = "本地模型提示，勾选后才替换";
+const MODEL_HINT = "本地模型提示，勾选后全文替换";
 const hint = (id: string, original: string, kind: T.EntityKind, reviewBadge: T.ReviewBadgeKind, extra: Partial<T.DetectedCandidateDto> = {}) =>
   cand(id, original, kind, "", { source: "ModelFusion", confidence: "Low", defaultSelected: false, reviewBadge, reason: MODEL_HINT, occurrenceCount: 1, samples: [{ fileId: "f0", location: "第133段", snippet: `……${original}……` }], ...extra });
 const SIX_HINTS = params.has("sixHints");
@@ -188,7 +188,7 @@ const modelHints = (): T.DetectedCandidateDto[] => {
   if (!SIX_HINTS) return [person];
   return [
     person,
-    hint("ai1", "林岫川", "Person", "SuspectedPerson", { reason: "可能是人名，勾选后按此范围替换" }),
+    hint("ai1", "林岫川", "Person", "SuspectedPerson", { reason: "可能是人名，勾选后全文替换" }),
     hint("ai2", "启明新能源科技", "Organization", "SuspectedOrg", { occurrenceCount: 2 }),
     hint("ai3", "墨川城投", "Organization", "SuspectedAlias"),
     hint("ai4", "观澜路 88 号", "Address", "SuspectedAddress"),

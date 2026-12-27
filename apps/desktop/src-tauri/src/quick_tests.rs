@@ -399,11 +399,11 @@ fn local_people_require_explicit_confirmation() {
         assert_eq!(masked.contains("幻星舟"), !confirm);
         assert!(!masked.contains("王总") && masked.contains("幻岛"));
     }
-    // 模型只认出第一次，第二次不能静默扩散替换，也不能绕过残留闸门。
+    // 只预测第一次。勾选后上下文、全文高亮与实际导出都覆盖两次。
     let scan = inspect_source(&s, text("😀幻星舟去幻岛，王总说幻星舟已到。"));
     let id = &scan["mask"]["quickSessionId"];
     let ctx = context(&s, req(json!({"quickSessionId":id,"original":"幻星舟"}))).unwrap();
-    assert_eq!(ctx["totalOccurrences"], 1);
+    assert_eq!(ctx["totalOccurrences"], 2);
     let page = quick_view(
         &s,
         req(json!({"quickSessionId":id,"overlay":{"includedLowConfidenceOriginals":["幻星舟"]}})),
@@ -416,13 +416,17 @@ fn local_people_require_explicit_confirmation() {
             .iter()
             .filter(|h| h["original"] == "幻星舟")
             .count(),
-        1
+        2
     );
     let mut r = export_req(&scan);
     r["includedLowConfidenceOriginals"] = json!(["幻星舟"]);
+    let out = export(&s, req(r), None, None).unwrap();
+    let masked = out["maskedText"].as_str().unwrap();
+    assert!(!masked.contains("幻星舟"));
+    assert_eq!(masked.matches("[人员").count(), 3);
     assert_eq!(
-        export(&s, req(r), None, None).unwrap_err().code,
-        Code::ResidueDetected
+        preview_for_batch(&s, out["batch"]["batchId"].as_str().unwrap(), masked)["restoredText"],
+        "😀幻星舟去幻岛，王总说幻星舟已到。"
     );
     let failed = inspect_source(&s, text("异常：王总"));
     assert_eq!(failed["nerEngine"]["state"], "RuleOnlyDegraded");
@@ -861,7 +865,7 @@ fn short_scaled_text_matches_only_the_exported_value() {
 }
 
 #[test]
-fn conflict_review_is_position_bound_and_opt_in() {
+fn conflict_review_is_document_wide_and_opt_in() {
     use veildraft_core::ner::{EntityModel, Hit, Prediction, ReviewHint, Suggestion};
     struct Locked;
     impl EntityModel for Locked {
@@ -907,6 +911,24 @@ fn conflict_review_is_position_bound_and_opt_in() {
         settings::RecognitionMode::LocalLite,
         std::sync::Arc::new(Locked),
     );
+    let repeated = "星棠债。\n另见星棠债。";
+    let scan = inspect_source(&s, text(repeated));
+    let mut selected = export_req(&scan);
+    selected["includedLowConfidenceOriginals"] = json!(["星棠债"]);
+    let page = quick_view(
+        &s,
+        req(json!({"quickSessionId":selected["quickSessionId"],
+        "overlay":{"includedLowConfidenceOriginals":["星棠债"]}})),
+    )
+    .unwrap();
+    assert_eq!(page["blocks"][1]["highlights"][0]["original"], "星棠债");
+    let out = export(&s, req(selected), None, None).unwrap();
+    let masked = out["maskedText"].as_str().unwrap();
+    assert!(!masked.contains("星棠债"));
+    assert_eq!(
+        preview_for_batch(&s, out["batch"]["batchId"].as_str().unwrap(), masked)["restoredText"],
+        repeated
+    );
     let scan = inspect_source(
         &s,
         text("郜岚市财政局。幻星智造。月砚。幻星路甲号。星棠债。幻星署。"),
@@ -923,6 +945,7 @@ fn conflict_review_is_position_bound_and_opt_in() {
     let mut req_all = export_req(&scan);
     req_all["includedLowConfidenceOriginals"] =
         json!(items.iter().map(|x| &x["original"]).collect::<Vec<_>>());
+    req_all["includedPublicOriginals"] = json!(["郜岚市财政局"]);
     let all = export(&s, req(req_all), None, None).unwrap();
     let masked = all["maskedText"].as_str().unwrap();
     for item in items {
@@ -941,7 +964,7 @@ fn conflict_review_is_position_bound_and_opt_in() {
             let scan = inspect_source(&s, text(src));
             let low = &scan["mask"]["lowConfidenceCandidates"][0];
             assert_eq!(low["original"], name);
-            assert_eq!(low["reason"], "可能是人名，勾选后按此范围替换");
+            assert_eq!(low["reason"], "可能是人名，勾选后全文替换");
             let mut r = export_req(&scan);
             if selection == 1 {
                 r["includedLowConfidenceOriginals"] = json!([name]);
@@ -949,6 +972,14 @@ fn conflict_review_is_position_bound_and_opt_in() {
             if selection == 2 {
                 let v=crate::doc::mask_plan_update(&s,req(json!({"scanSessionId":scan["mask"]["quickSessionId"],"planVersion":scan["mask"]["planVersion"],"action":"toggle","original":name,"selected":true}))).unwrap();
                 r["planVersion"] = v["planVersion"].clone();
+            }
+            if name == "郜岚" && selection != 0 {
+                // 仅勾选短人名时，保留的财政局不能拆开，仍交给残留检查拦截。
+                assert_eq!(
+                    export(&s, req(r), None, None).unwrap_err().code,
+                    Code::ResidueDetected
+                );
+                continue;
             }
             let out = export(&s, req(r), None, None).unwrap();
             let masked = out["maskedText"].as_str().unwrap();

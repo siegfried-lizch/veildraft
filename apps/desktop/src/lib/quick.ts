@@ -54,7 +54,7 @@ export interface SummaryRow {
   badge?: ReviewBadgeKind;
   /** 疑似简称关联的本批全称。 */
   linked?: string;
-  /** 冲突备选：模型给出与规则不同的人名范围，勾选后按此范围替换。 */
+  /** 冲突备选：模型给出与规则不同的人名范围，勾选后全文替换。 */
   conflict?: boolean;
   /** 计划里的勾选状态；低置信提示未登记，恒为 false。 */
   selected: boolean;
@@ -87,7 +87,7 @@ export const BADGE_LABEL: Record<ReviewBadgeKind, string> = {
   SuspectedPublic: "疑似公共机构",
 };
 /** 冲突备选沿用 SuspectedPerson，靠后端固定原因文案区分（契约未另设字段）。 */
-export const CONFLICT_REASON = "可能是人名，勾选后按此范围替换";
+export const CONFLICT_REASON = "可能是人名，勾选后全文替换";
 
 /** 提示类别：后端给的 reviewBadge 优先；旧后端的本地模型人名提示回退为疑似人名。 */
 export function badgeOf(c: DetectedCandidateDto): ReviewBadgeKind | undefined {

@@ -411,6 +411,45 @@ impl Dictionary {
     }
 }
 
+/// 批量回查模型词，不按预测位置限缩。与词典使用相同的字形边界与空白投影。
+pub(crate) fn model_matcher(
+    keys: Vec<String>,
+    kept: &BTreeSet<String>,
+) -> impl Fn(&str) -> Vec<Hit> + use<> {
+    let mut words: BTreeMap<_, _> = keys
+        .into_iter()
+        .map(|k| (k, ("confirmed", false)))
+        .collect();
+    for word in kept {
+        words.insert(normalized(word), ("kept", false));
+    }
+    let dictionary = Dictionary::compile(words);
+    move |input| {
+        let map = Projection::new(input);
+        let compact = map
+            .text
+            .contains(crate::model::ignored)
+            .then(|| Compact::new(&map.text));
+        let mut hits = dictionary.search(&map.text, compact.as_ref());
+        // 不拆开被保留的完整名称。确认更长范围时，内部的短词不反向遮挡它。
+        hits.sort_unstable_by_key(|h| (h.start, std::cmp::Reverse(h.end)));
+        let mut kept_end = 0;
+        hits.retain_mut(|h| {
+            let (Some(start), Some(end)) = (map.original(h.start), map.original(h.end)) else {
+                return false;
+            };
+            if h.kind == "kept" {
+                kept_end = kept_end.max(end);
+                return false;
+            }
+            h.start = start;
+            h.end = end;
+            end > kept_end
+        });
+        hits
+    }
+}
+
 pub(crate) static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\[(?:(?:公司|机构|人员|地址|地区|标识|敏感词)[A-Z]+(?:英文名|英文简称|简称|曾用名)?[0-9]*(?:异体[0-9]+)?|原文[0-9]+)\]",
@@ -665,9 +704,19 @@ impl DetectionIndex {
             regions: Dictionary::compile(regions),
         }
     }
-    // 按位置确认的模型词只从全文词典中排除，并非用户要求保留的词。
-    pub(crate) fn restrict_dictionary(&mut self, lookup: &Project) {
-        self.dictionary = Dictionary::from_project(lookup);
+    // 模型词另取全部交叉命中，不能先被 longest 丢掉一端。
+    pub(crate) fn separate_model_words(&mut self, keys: &BTreeSet<String>) -> Vec<String> {
+        let mut selected = vec![];
+        let mut entries = std::mem::take(&mut self.dictionary.entries);
+        entries.retain(|(key, (_, review))| {
+            if !review && keys.contains(key) {
+                selected.push(key.clone());
+                return false;
+            }
+            true
+        });
+        self.dictionary = Dictionary::compile(entries.into_iter().collect());
+        selected
     }
     pub(crate) fn detect_cell(&self, input: &str, column: Option<security::Column>) -> Detection {
         let mut result = analyze(input, &self.rules, &self.dictionary, None, column);

@@ -421,20 +421,12 @@ fn context_samples(
     let mut samples = vec![];
     let mut count = 0;
     let mut first_tag = None;
-    let mut hashes = BTreeMap::new();
+    let model_context = scan.plan.model_context(original);
     let region_context = scan.plan.region_context(original);
     for ((id, location), text) in scan.locations.iter().zip(&scan.texts) {
         let text = text.text();
-        let ranges = if scan.plan.has_model_word(original) {
-            let file = scan
-                .files
-                .iter()
-                .find(|f| f.file_id == *id)
-                .ok_or(CoreError::Invalid)?;
-            let hash = *hashes.entry(id).or_insert_with(|| sha2_of(&file.data));
-            scan.plan
-                .model_ranges(hash, location, text, original)
-                .ok_or(CoreError::Invalid)?
+        let ranges = if let Some(ranges) = &model_context {
+            ranges(text)
         } else if let Some(ranges) = &region_context {
             ranges(text)
         } else {
@@ -882,12 +874,12 @@ fn append_hints(
                 anchor,
             });
             let c = hints
-                .entry(word.to_owned())
+                .entry(normalized(word))
                 .or_insert_with(|| CandidateDto {
                     confidence: "Low",
                     review_badge: Some(badge),
                     linked_entity_original: None,
-                    reason: "本地模型提示，勾选后才替换",
+                    reason: "本地模型提示，勾选后全文替换",
                     is_surname_title: false,
                     preview_tag: None,
                     candidate_id: String::new(),
@@ -906,15 +898,7 @@ fn append_hints(
                     existing_tag: None,
                 });
             if hint.conflict {
-                c.reason = "可能是人名，勾选后按此范围替换";
-            }
-            c.occurrence_count += 1;
-            if c.samples.len() < 3 {
-                c.samples.push(SampleDto {
-                    file_id: piece.file_id.into(),
-                    location: piece.location.into(),
-                    snippet: snippet(piece.text, h.start, h.end),
-                });
+                c.reason = "可能是人名，勾选后全文替换";
             }
         }
         if !matches.is_empty() {
@@ -923,6 +907,24 @@ fn append_hints(
     }
     for (text, locations) in sites {
         plan.record_model_hints(text, locations)?;
+    }
+    if hints.is_empty() {
+        return Ok(());
+    }
+    let matcher = plan.model_matcher();
+    for piece in pieces {
+        for hit in matcher(piece.text) {
+            let key = normalized(&piece.text[hit.start..hit.end]);
+            let c = hints.get_mut(&key).ok_or(CoreError::Invalid)?;
+            c.occurrence_count += 1;
+            if c.samples.len() < 3 {
+                c.samples.push(SampleDto {
+                    file_id: piece.file_id.into(),
+                    location: piece.location.into(),
+                    snippet: snippet(piece.text, hit.start, hit.end),
+                });
+            }
+        }
     }
     for mut c in hints.into_values() {
         c.candidate_id = format!("c{}", out.len());

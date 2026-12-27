@@ -12,7 +12,7 @@ pub struct Occurrence {
 }
 #[derive(Clone)]
 pub struct MaskPlan {
-    pub(super) model_sites: BTreeMap<String, Vec<ModelSite>>,
+    pub(super) model_sites: BTreeMap<String, Vec<Occurrence>>,
     owners: BTreeMap<String, (usize, usize)>,
     base: Fingerprint,
     project: Project,
@@ -641,16 +641,8 @@ pub struct ModelLocation {
     pub anchor: Option<Range<usize>>,
 }
 
-#[derive(Clone)]
-pub(super) struct ModelSite {
-    pub(super) occurrence: Occurrence,
-    pub(super) text_hash: Fingerprint,
-    pub(super) range: Range<usize>,
-}
-
 impl MaskPlan {
     pub fn record_model_hints(&mut self, text: &str, hints: Vec<ModelLocation>) -> Result<()> {
-        let text_hash = Sha256::digest(text.as_bytes()).into();
         for ModelLocation {
             occurrence,
             range,
@@ -672,93 +664,58 @@ impl MaskPlan {
             {
                 return Err(Error::Invalid);
             }
-            self.model_sites.entry(key).or_default().push(ModelSite {
-                occurrence,
-                text_hash,
-                range,
-            });
+            self.model_sites.entry(key).or_default().push(occurrence);
         }
         Ok(())
     }
 
+    pub(super) fn contains_file(&self, file: Fingerprint) -> bool {
+        self.files.contains(&file)
+    }
     pub fn has_model_word(&self, word: &str) -> bool {
         self.model_sites.contains_key(&normalized(word))
     }
-    pub fn model_ranges(
-        &self,
-        file: Fingerprint,
-        location: &str,
-        text: &str,
-        word: &str,
-    ) -> Option<Vec<Range<usize>>> {
-        let sites = self.model_sites.get(&normalized(word))?;
-        let hash: Fingerprint = Sha256::digest(text.as_bytes()).into();
-        Some(
-            sites
-                .iter()
-                .filter(|s| {
-                    s.occurrence.file == file
-                        && s.occurrence.location == location
-                        && s.text_hash == hash
-                })
-                .map(|s| s.range.clone())
-                .collect(),
+
+    fn model_locations(&self, word: &str) -> Result<Vec<Occurrence>> {
+        self.model_sites
+            .get(&normalized(word))
+            .cloned()
+            .ok_or(Error::Invalid)
+    }
+
+    /// 预测只决定哪些词可以勾选。候选统计、全文视图和导出均查找所有同词。
+    pub fn model_matcher(&self) -> impl Fn(&str) -> Vec<crate::ner::Hit> + use<> {
+        crate::ner::model_matcher(
+            self.model_sites.keys().cloned().collect(),
+            &self.project.rules().allow,
         )
     }
 
-    fn model_locations(&self, word: &str) -> Result<Vec<Occurrence>> {
-        Ok(self
-            .model_sites
-            .get(&normalized(word))
-            .ok_or(Error::Invalid)?
-            .iter()
-            .map(|s| s.occurrence.clone())
-            .collect())
+    pub fn model_context(&self, word: &str) -> Option<impl Fn(&str) -> Vec<Range<usize>> + use<>> {
+        if !self.has_model_word(word) {
+            return None;
+        }
+        let matches =
+            crate::ner::model_matcher(vec![normalized(word)], &self.project.rules().allow);
+        Some(move |text: &str| matches(text).into_iter().map(|h| h.start..h.end).collect())
     }
 
-    pub(super) fn selected_sites(
-        &self,
-        options: &Options,
-    ) -> BTreeMap<Fingerprint, BTreeMap<&str, Vec<&ModelSite>>> {
-        let mut selected = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
-        for (key, sites) in &self.model_sites {
-            let explicit = sites
-                .iter()
-                .any(|s| options.confirmed_hints.contains_key(&s.occurrence.word));
-            if self.choices.get(key).copied().unwrap_or(explicit) {
-                for site in sites {
-                    selected
-                        .entry(site.occurrence.file)
-                        .or_default()
-                        .entry(site.occurrence.location.as_str())
-                        .or_default()
-                        .push(site);
-                }
-            }
-        }
-        selected
+    pub(super) fn selected_model_words(&self, options: &Options) -> BTreeSet<String> {
+        self.model_sites
+            .iter()
+            .filter(|(key, sites)| {
+                let explicit = sites
+                    .iter()
+                    .any(|s| options.confirmed_hints.contains_key(&s.word));
+                self.choices.get(*key).copied().unwrap_or(explicit)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 }
 
-// 两类输入均已按用户选择过滤。只在匹配的文件、位置和原文内取并集，
-// 包含取长词，交叉覆盖整个区间，不能丢掉任一端。相邻词仍分别编码。
-pub(super) fn correct_hits(
-    text: &str,
-    hits: &mut Vec<crate::ner::Hit>,
-    sites: &[&ModelSite],
-) -> Result<()> {
-    let digest: Fingerprint = Sha256::digest(text.as_bytes()).into();
-    hits.extend(
-        sites
-            .iter()
-            .filter(|s| s.text_hash == digest)
-            .map(|s| crate::ner::Hit {
-                start: s.range.start,
-                end: s.range.end,
-                review: false,
-                kind: "confirmed",
-            }),
-    );
+// 已过滤保留项。包含取长词，交叉覆盖整个区间，不能丢掉任一端。相邻词仍分别编码。
+pub(super) fn correct_hits(hits: &mut Vec<crate::ner::Hit>) -> Result<()> {
     hits.sort_by_key(|h| (h.start, std::cmp::Reverse(h.end)));
     let mut merged = Vec::<crate::ner::Hit>::with_capacity(hits.len());
     for hit in hits.drain(..) {

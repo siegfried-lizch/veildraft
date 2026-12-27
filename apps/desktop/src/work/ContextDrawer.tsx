@@ -231,7 +231,7 @@ export function ContextDrawer({
         <p className="flex min-h-8 shrink-0 items-center gap-2 border-b border-ink-200 bg-amber-50/60 px-3 py-1 text-[12px] text-ink-700">
           <span className="shrink-0 rounded-sm border border-amber-300 bg-amber-50 px-1.5 leading-[18px] text-amber-800">{badge.label}</span>
           <span className="min-w-0 flex-1 truncate" title={[badge.reason, badge.linked && `关联：${badge.linked}`].filter(Boolean).join("\n")}>
-            {[badge.reason, badge.linked && `关联：${badge.linked}`].filter(Boolean).join(" · ") || "默认保留，勾选后只替换这一处原文"}
+            {[badge.reason, badge.linked && `关联：${badge.linked}`].filter(Boolean).join(" · ") || "默认保留，勾选后全文替换"}
           </span>
         </p>
       )}

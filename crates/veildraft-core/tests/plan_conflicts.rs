@@ -209,7 +209,8 @@ fn crossing_overlap_preserves_control_characters_on_restore() {
 }
 
 fn check_overlap(phrase: &str, rule: &str, model: &str, optional: bool) {
-    let text = format!("甲方：{phrase}。");
+    // 模型只报告第一处，第二处也要按同样的重叠规则处理。
+    let text = format!("甲方：{phrase}。乙方：{phrase}。");
     let mut p = Project::new("合成".into()).unwrap();
     if !optional {
         p.add(Kind::Organization, rule.into(), vec![]).unwrap();
@@ -263,6 +264,32 @@ fn check_overlap(phrase: &str, rule: &str, model: &str, optional: bool) {
         ),
     )
     .unwrap();
+    if !phrase.contains(char::is_control) {
+        let terms = [rule, model].map(|word| view::Term {
+            original: word.into(),
+            tag: plan.tag(word),
+            state: view::State::WillMask,
+        });
+        let page = view::scan_page(
+            ins.fragments
+                .iter()
+                .map(|f| (f.location.as_str(), f.text.as_str())),
+            ins.file,
+            &plan,
+            &terms,
+            None,
+            view::Request::default(),
+        )
+        .unwrap();
+        let highlighted: Vec<_> = page
+            .blocks
+            .iter()
+            .flat_map(|b| &b.highlights)
+            .filter(|h| h.state == view::State::WillMask)
+            .map(|h| h.original)
+            .collect();
+        assert_eq!(highlighted, [phrase, phrase]);
+    }
     let result = plan
         .preview(&p, &[input], &Options::default())
         .unwrap()

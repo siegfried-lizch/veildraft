@@ -1126,3 +1126,97 @@ fn region_context_and_export_cover_prefixes_but_skip_full_entities() {
     );
     assert_eq!(t.save(text(masked))["restoredText"], original);
 }
+
+#[test]
+fn model_hint_counts_context_highlights_and_export_cover_later_mentions() {
+    use veildraft_core::ner::{EntityModel, Prediction, Suggestion};
+    struct FirstOnly;
+    impl EntityModel for FirstOnly {
+        fn suggest(&self, _: &str) -> veildraft_core::Result<Vec<Suggestion>> {
+            unreachable!()
+        }
+        fn predict(
+            &self,
+            s: &str,
+            _: &dyn Fn() -> bool,
+        ) -> veildraft_core::Result<Vec<Prediction>> {
+            if !s.starts_with("首段") {
+                return Ok(vec![]);
+            }
+            Ok([("24星屿01", "security_name"), ("星屿集团", "org")]
+                .into_iter()
+                .map(|(word, label)| {
+                    let i = s.find(word).unwrap();
+                    Prediction {
+                        range: i..i + word.len(),
+                        label,
+                        score: 0.9,
+                    }
+                })
+                .collect())
+        }
+    }
+    let t = Test::new();
+    let app = &t.bus.session.get().unwrap().app;
+    *lock(&app.ner_status) =
+        settings::Ner::Ready(settings::RecognitionMode::LocalLite, Arc::new(FirstOnly));
+    let original = "首段：24星屿01、星屿集团。\n（2）24星屿01，由星屿集团提供担保。";
+    let scan = t.inspect(text(original), "Mask");
+    let mask = &scan["mask"];
+    let mut args = export_args(mask);
+    let id = args["quickSessionId"].clone();
+    for word in ["24星屿01", "星屿集团"] {
+        let low = mask["lowConfidenceCandidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["original"] == word)
+            .unwrap();
+        assert_eq!(low["source"], "ModelFusion");
+        assert_eq!(low["defaultSelected"], false);
+        assert_eq!(low["occurrenceCount"], 2);
+        let plan = t.ok(
+            "mask_plan_update",
+            json!({
+                "scanSessionId": id, "planVersion": args["planVersion"],
+                "action": "toggle", "original": word, "selected": true
+            }),
+        );
+        let term = plan["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|entity| entity["terms"].as_array().unwrap())
+            .find(|term| term["original"] == word)
+            .unwrap();
+        assert_eq!(term["occurrenceCount"], 2);
+        assert_eq!(term["selected"], true);
+        args["planVersion"] = plan["planVersion"].clone();
+        let samples = t.ok(
+            "quick_get_context_samples",
+            json!({"quickSessionId":id,"original":word}),
+        );
+        assert_eq!(samples["totalOccurrences"], 2);
+        assert!(
+            samples["samples"][1]["beforeSnippet"]
+                .as_str()
+                .unwrap()
+                .contains("担保")
+        );
+    }
+    let page = crate::doc::quick::quick_view(
+        app,
+        serde_json::from_value(json!({"quickSessionId":id})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(page["blocks"].as_array().unwrap().len(), 2);
+    for line in page["blocks"].as_array().unwrap() {
+        let highlights = line["highlights"].as_array().unwrap();
+        assert_eq!(highlights.len(), 2);
+        assert!(highlights.iter().all(|h| h["state"] == "WillMask"));
+    }
+    let out = t.ok("quick_export_masked", args);
+    let masked = out["maskedText"].as_str().unwrap();
+    assert!(!masked.contains("星屿"));
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}
