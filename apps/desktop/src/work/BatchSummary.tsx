@@ -379,7 +379,7 @@ export function BatchSummary({
             })}
             {low.length > 0 && (
               <div role="group" aria-label="低置信" data-group="low">
-                <GroupHead label="低置信" note="默认不替换" count={low.length} shown={shownGroup("low")} onToggle={() => setClosed((c) => ({ ...c, low: shownGroup("low") }))}>
+                <GroupHead label="低置信" note="默认保留" count={low.length} shown={shownGroup("low")} onToggle={() => setClosed((c) => ({ ...c, low: shownGroup("low") }))}>
                   {selectButton("low", "低置信", lowList)}
                 </GroupHead>
                   {shownGroup("low") && !query.trim() && counts.length > 1 && (

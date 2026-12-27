@@ -695,6 +695,9 @@ impl Project {
                 let mut hits = index.detection.registered_hits(&b.text);
                 if let Some(locations) = sites.get(file).and_then(|m| m.get(b.location.as_str())) {
                     mask_plan::correct_hits(&b.text, &mut hits, locations)?;
+                    for hit in hits.iter().filter(|h| h.kind == "merged") {
+                        index.register_overlap(&mut next, &b.text[hit.start..hit.end])?;
+                    }
                 }
                 let masked = next.replace_hits(&b.text, false, &index, &hits)?;
                 let masked = mask.canonical_tags(masked);
@@ -946,6 +949,31 @@ impl Project {
             self.doc_preview_mask(&[input], options)?.output
         };
         result.files.pop().ok_or(Error::Invalid)
+    }
+}
+
+/// Read the exported bytes without re-running recognition or writing a new file.
+pub fn preview_text(input: Input<'_>) -> Result<String> {
+    match input.format {
+        Format::Txt | Format::Md | Format::Csv => decode_text(input.data),
+        Format::Pdf => Err(Error::Document),
+        Format::Docx | Format::Xlsx | Format::Pptx => {
+            let mut text = String::new();
+            for b in Plan::read(input, Stage::Inspect, None)?.blocks {
+                if b.text.is_empty() {
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                if input.format != Format::Docx || b.in_table {
+                    text.push_str(&b.location);
+                    text.push_str("  ");
+                }
+                text.push_str(&b.text);
+            }
+            Ok(text)
+        }
     }
 }
 

@@ -46,6 +46,7 @@ enum Command {
     MobileUpdateRuntimeState,
     MobileReleaseModel,
     MobileCleanupTemp,
+    MobilePreviewOutput,
     QuickClearAllBatches,
     RulesQuickUpsert,
     RulesGetGlobal,
@@ -399,6 +400,34 @@ impl Session {
             &Path::new("outbox").join(id)
         )?))
     }
+    fn preview_output(&self, v: &Value) -> Result<Value> {
+        let path = Path::new(v["path"].as_str().ok_or_else(invalid)?);
+        self.check_file(path)?;
+        if !path.starts_with(self.cache.join("outbox")) || path.metadata()?.len() > folder::MAX_FILE
+        {
+            return Err(invalid());
+        }
+        let format = veildraft_core::quick::quick_format(path.to_str().ok_or_else(invalid)?)?;
+        let bytes = Zeroizing::new(veildraft_core::storage::read_file(path)?);
+        let text = Zeroizing::new(document::preview_text(document::Input {
+            format,
+            data: &bytes,
+            policy: &document::Policy::default(),
+        })?);
+        // Bound each bridge response and keep UTF-8 and short replacement tags intact.
+        let offset = parse::<usize>(v["offset"].clone())?;
+        let rest = text.get(offset..).ok_or_else(invalid)?;
+        let mut end = rest.floor_char_boundary(16384.min(rest.len()));
+        if end < rest.len() {
+            let tail = &rest[rest.ceil_char_boundary(end - 128)..end];
+            if let Some((_, suffix)) = tail.rsplit_once('[')
+                && !suffix.contains(']')
+            {
+                end -= suffix.len() + 1;
+            }
+        }
+        Ok(json!({"text":&rest[..end], "next":if end < rest.len(){Some(offset+end)}else{None}}))
+    }
     fn dispatch(&self, cmd: Command, mut v: Value) -> Result<Value> {
         use Command::*;
         let s = &self.app;
@@ -433,6 +462,7 @@ impl Session {
                 Ok(json!({"released":self.release(),"nerEngine":settings::status(s)}))
             }
             MobileCleanupTemp => self.cleanup(&v),
+            MobilePreviewOutput => self.preview_output(&v),
             QuickClearAllBatches => self.clear(v),
             RulesGetGlobal => Ok(json!(crate::project::read_global_rules(s)?)),
             RulesQuickUpsert => Ok(settings::upsert(s, parse(v)?)?),

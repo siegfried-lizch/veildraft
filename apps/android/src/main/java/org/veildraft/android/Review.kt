@@ -215,7 +215,7 @@ fun Review(d: Desk) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Title((if (g < 0) "待确认简称" else groups[g]) + "（${rows.size}）")
-                                if (g >= 5) Note(if (g == 7) "默认不替换" else "默认保留")
+                                if (g >= 5) Note("默认保留")
                             }
                             if (g < 0) {
                                 Act("全替换") { toggle(rows, true) }
@@ -473,9 +473,15 @@ fun ReviewPanel(d: Desk) {
                 val table = n.n("table" + k.replaceFirstChar { it.uppercase() } + "Count")
                 Title(t + " · 正文 " + (n.n(k + "Count") - table) + " 处 · 表格 $table 处")
                 if (k == "amount") Note("公开基准强制遮罩 " + n.n("publicAnchorCount") + " 处")
-                Strip {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((m, label) in modes) if (m != "Scale" || k == "amount")
-                        Act(label, on = d.options[k] == m) {
+                        Act(
+                            label,
+                            Modifier.weight(if (m == "Scale") 1.8f else 1f)
+                                .border(1.dp, if (d.options[k] == m) Seal else Mute, shape),
+                            primary = d.options[k] == m,
+                            on = d.options[k] == m,
+                        ) {
                             if (m == "Scale" && !d.settings.b("scaleWarningAcknowledged"))
                                 d.sheet = "缩放风险"
                             else {

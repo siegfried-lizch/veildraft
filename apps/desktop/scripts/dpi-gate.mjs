@@ -312,7 +312,7 @@ const SCENES = [
       await js(`window.__mock.clipboard = window.__mockSample + "\\n联系人幻星舟。"`);
       await clickText("粘贴文字", '[id="main"] > div:not([hidden]) button');
       await waitFor(text("脱敏并复制"), "项目文字摘要");
-      await waitFor(text("低置信默认不替换（1 项）"), "低置信分组头");
+      await waitFor(text("低置信默认保留（1 项）"), "低置信分组头");
     },
     check: `(() => { const fits = (${FITS}); const f = [];
       const bar = document.querySelector('footer[data-gate="actionbar"] > div.h-12');
@@ -709,7 +709,9 @@ const SCENES = [
         // 1.5px 边框按设备像素取整（100% 缩放下算出 1px），与普通行的 1px 点线比较线型与颜色。
         if (cs.position !== 'sticky' || parseFloat(cs.borderBottomWidth) < 1 || cs.borderBottomStyle !== 'solid' || !/Songti|serif/i.test(getComputedStyle(head.querySelector('span > span')).fontFamily)) f.push('分组头不是吸顶粗底线宋体：' + g.dataset.group + ' ' + cs.position + ' ' + cs.borderBottomWidth);
         for (const b of head.querySelectorAll('button')) { const r = b.getBoundingClientRect(); if (r.right > innerWidth + 0.5 || b.scrollWidth > b.clientWidth + 1) f.push('分组头按钮横向越界：' + g.dataset.group); }
-        if (!/^[^（]+?(\\s?默认保留|\\s?默认不替换|\\s?保留 \\d+ 个|\\s?全部替换)?（\\d+ 项）$/.test(head.firstElementChild.innerText.trim())) f.push('数量应紧跟分类名：' + head.firstElementChild.innerText.trim());
+        const note = ['low', 'public', 'region'].includes(g.dataset.group) ? '默认保留' : '';
+        const title = head.firstElementChild.innerText.replace(/\\s/g, '');
+        if (title.replace(/（\\d+项）$/, '') !== g.getAttribute('aria-label') + note || !/（\\d+项）$/.test(title)) f.push('分组名称、默认提示或数量不符：' + title);
         const btns = [...head.querySelectorAll('button')].map((b) => b.innerText.trim());
         if (btns.at(-1) !== (g.dataset.group === 'low' ? '展开' : '收起')) f.push('收起 / 展开默认态不对：' + g.dataset.group + ' ' + btns.join('|'));
         if (btns.length !== 2 || !/^(全选|取消全选)$/.test(btns[0])) f.push('分组头应为「全选 / 取消全选」+「展开 / 收起」：' + g.dataset.group + ' ' + btns.join('|'));

@@ -14,6 +14,20 @@ pub(crate) struct ReplacementIndex {
 }
 
 impl ReplacementIndex {
+    // 交叉区间需要自己的可逆代号。保持检测索引冻结，不扩展到未确认的位置。
+    pub(crate) fn register_overlap(&mut self, project: &mut Project, raw: &str) -> Result<()> {
+        if project.rules().allowed(raw) {
+            return Err(Error::conflict(crate::ConflictKind::Selection));
+        }
+        let key = normalized(raw);
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.aliases.entry(key) {
+            project.add(crate::model::Kind::Sensitive, raw.to_owned(), vec![])?;
+            let alias = &project.entities().last().ok_or(Error::Invalid)?.aliases[0];
+            entry.insert((alias.tag.clone().ok_or(Error::Invalid)?, raw.to_owned()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(project: &Project) -> Self {
         let aliases: BTreeMap<_, _> = project
             .entities()

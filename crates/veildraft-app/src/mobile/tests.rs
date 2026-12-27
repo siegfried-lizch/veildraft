@@ -165,6 +165,8 @@ fn office_single_file() {
         assert_eq!(result["residueScanPassed"], true, "{name}");
         let path = Path::new(result["outputPath"].as_str().unwrap());
         assert!(path.starts_with(t.cache.join("outbox/export")));
+        let preview = t.ok("mobile_preview_output", json!({"path":path,"offset":0}));
+        assert!(!preview["text"].as_str().unwrap().is_empty());
         assert_eq!(fs::read(&src).unwrap(), fixture(name));
         if name.ends_with(".xlsx") {
             assert_eq!(result["excelRecalcNotice"], true);
@@ -959,4 +961,74 @@ fn mobile_ole_requires_explicit_strip_and_preserves_source() {
         t.call("quick_inspect_input", params)["error"]["code"],
         "ERR_EMBEDDED_OLE_BLOCKED"
     );
+}
+
+#[test]
+fn select_all_default_kept_then_export_and_restore() {
+    let t = Test::new();
+    let original =
+        "江苏省发展和改革委员会位于江苏省。星河能源有限公司（以下简称“星河”）通知星河办理。";
+    let scan = t.inspect(text(original), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    let mask = &scan["mask"];
+    let low = mask["lowConfidenceCandidates"].as_array().unwrap();
+    assert!(low.iter().any(|c| c["original"] == "星河"));
+    for c in mask["candidates"].as_array().unwrap().iter().chain(low) {
+        let plan = t.ok(
+            "mask_plan_update",
+            json!({
+                "scanSessionId":args["quickSessionId"], "planVersion":args["planVersion"],
+                "action":"toggle", "original":c["original"], "selected":true
+            }),
+        );
+        args["planVersion"] = plan["planVersion"].clone();
+    }
+    let result = t.ok("quick_export_masked", args);
+    let masked = result["maskedText"].as_str().unwrap();
+    assert!(
+        !masked.contains("江苏") && !masked.contains("星河"),
+        "{masked}"
+    );
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}
+
+#[test]
+fn preview_is_read_only_scoped_and_paged() {
+    let t = Test::new();
+    let read = |path: &Path, offset: usize| {
+        t.call(
+            "mobile_preview_output",
+            json!({"path":path,"offset":offset}),
+        )
+    };
+    let text = "文".repeat(5460) + "[公司A]，末尾";
+    for ext in ["txt", "md", "csv"] {
+        let path = t.cache.join("outbox").join(format!("file.{ext}"));
+        fs::write(&path, &text).unwrap();
+        let r = read(&path, 0);
+        let next = r["data"]["next"].as_u64().unwrap() as usize;
+        assert_eq!(next, 16380);
+        let last = read(&path, next);
+        assert_eq!(last["data"]["text"], "[公司A]，末尾");
+        assert!(last["data"]["next"].is_null());
+        assert_eq!(read(&path, 1)["ok"], false);
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+    for name in ["W01.docx", "X01.xlsx", "synthetic.pptx"] {
+        let path = t.cache.join("outbox").join(name);
+        let bytes = with_parts(name, &[]);
+        fs::write(&path, &bytes).unwrap();
+        let r = read(&path, 0);
+        assert!(!r["data"]["text"].as_str().unwrap().is_empty());
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    for name in [
+        "inbox/secret.txt",
+        "outbox/key.vdkey",
+        "outbox/../secret.txt",
+    ] {
+        let path = t.cache.join(name);
+        fs::write(&path, b"private").unwrap();
+        assert_eq!(read(&path, 0)["ok"], false);
+    }
 }

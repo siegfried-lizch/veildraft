@@ -629,7 +629,6 @@ pub(super) struct ModelSite {
     pub(super) occurrence: Occurrence,
     pub(super) text_hash: Fingerprint,
     pub(super) range: Range<usize>,
-    anchor: Option<Range<usize>>,
 }
 
 impl MaskPlan {
@@ -660,7 +659,6 @@ impl MaskPlan {
                 occurrence,
                 text_hash,
                 range,
-                anchor,
             });
         }
         Ok(())
@@ -725,29 +723,42 @@ impl MaskPlan {
     }
 }
 
-// 选择后仅改写已复核的原始位置，替换原锚点前检查同一文件、段落、内容与边界。
-// 与未授权区间冲突时拒绝，保留导出后的全包残留扫描。
+// 两类输入均已按用户选择过滤。只在匹配的文件、位置和原文内取并集，
+// 包含取长词，交叉覆盖整个区间，不能丢掉任一端。相邻词仍分别编码。
 pub(super) fn correct_hits(
     text: &str,
     hits: &mut Vec<crate::ner::Hit>,
     sites: &[&ModelSite],
 ) -> Result<()> {
     let digest: Fingerprint = Sha256::digest(text.as_bytes()).into();
-    for site in sites.iter().filter(|s| s.text_hash == digest) {
-        let r = &site.range;
-        for h in hits.iter().filter(|h| h.start < r.end && r.start < h.end) {
-            if site.anchor.as_ref() != Some(&(h.start..h.end)) || h.kind == "literal" {
+    hits.extend(
+        sites
+            .iter()
+            .filter(|s| s.text_hash == digest)
+            .map(|s| crate::ner::Hit {
+                start: s.range.start,
+                end: s.range.end,
+                review: false,
+                kind: "confirmed",
+            }),
+    );
+    hits.sort_by_key(|h| (h.start, std::cmp::Reverse(h.end)));
+    let mut merged = Vec::<crate::ner::Hit>::with_capacity(hits.len());
+    for hit in hits.drain(..) {
+        if let Some(last) = merged.last_mut()
+            && hit.start < last.end
+        {
+            if last.kind == "literal" || hit.kind == "literal" || last.review || hit.review {
                 return Err(Error::conflict(crate::ConflictKind::Selection));
             }
+            if hit.end > last.end {
+                last.end = hit.end;
+                last.kind = "merged";
+            }
+        } else {
+            merged.push(hit);
         }
-        hits.retain(|h| h.start >= r.end || h.end <= r.start);
-        hits.push(crate::ner::Hit {
-            start: r.start,
-            end: r.end,
-            review: false,
-            kind: "confirmed",
-        });
     }
-    hits.sort_by_key(|h| h.start);
+    *hits = merged;
     Ok(())
 }

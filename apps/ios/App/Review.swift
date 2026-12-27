@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 let groups = ["复查新发现", "公司与机构", "人员", "编号与联系方式", "地址与其他", "公共机构", "地区名", "低置信"]
@@ -259,7 +260,7 @@ struct MaskView: View {
       VStack(spacing: 0) {
         HStack(spacing: 4) {
           Text((i < 0 ? "待确认简称" : groups[i]) + "（\(list.count)）").font(.sectionTitle)
-          if i >= 5 { Text(i == 7 ? "默认不替换" : "默认保留").note() }
+          if i >= 5 { Text("默认保留").note() }
           Spacer()
           if i < 0 {
             Button("全替换") { toggle(list, true) }
@@ -387,17 +388,13 @@ struct ReviewPanel: View {
         let table = s.summary.num("table" + k.capitalized + "Count")
         Text("\(labels[k]!) \(total) 处 · 正文 \(total-table) · 表格 \(table)")
         if k == "amount" { Text("公开基准强制遮罩 \(s.summary.num("publicAnchorCount")) 处").note() }
-        HStack {
-          ForEach(k == "amount" ? ["Mask", "Scale", "Pass"] : ["Pass", "Mask"], id: \.self) { v in
-            Button {
-              if v == "Scale" && !s.prefs.yes("scaleWarningAcknowledged") {
-                scale = true
-              } else {
-                s.mode[k] = v
-              }
-            } label: {
-              Text((s.mode[k] == v ? "✓ " : "") + modeNames[v]!)
-            }
+        let choices = k == "amount" ? ["Mask", "Scale", "Pass"] : ["Pass", "Mask"]
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            ForEach(choices, id: \.self) { v in numberButton(k, v) }
+          }
+          VStack(spacing: 8) {
+            ForEach(choices, id: \.self) { v in numberButton(k, v) }
           }
         }
         Dot()
@@ -411,6 +408,23 @@ struct ReviewPanel: View {
     } message: {
       Text("软件会为本批金额乘以随机倍数，保留相对比例但存在通过已知公开数值反推的风险。涉及注册资本、面值等公开基准将自动强制遮罩。")
     }
+  }
+  func numberButton(_ k: String, _ v: String) -> some View {
+    let selected = s.mode[k] == v
+    return Button {
+      if v == "Scale" && !s.prefs.yes("scaleWarningAcknowledged") {
+        scale = true
+      } else {
+        s.mode[k] = v
+      }
+    } label: {
+      Text(modeNames[v]!).font(.body.weight(.semibold)).padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .foregroundStyle(selected ? Color.white : .ink)
+        .background(selected ? Color.seal : .white)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(selected ? Color.seal : .mute))
+    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
   }
   func marked(_ item: Object, _ after: Bool) -> Text {
     let str = item.str(after ? "afterSnippet" : "beforeSnippet")
@@ -531,6 +545,7 @@ struct Done: View {
   @State var expanded = false
   @State var clip: Clipboard?
   @State var copied = false
+  @State private var previewing = false
   var restoring: Bool { !s.restore.isEmpty }
   var output: String { s.result.str(restoring ? "restoredText" : "maskedText") }
   var formatted: String { restoring || !ai ? output : s.result.str("maskedTextForAi") }
@@ -627,6 +642,23 @@ struct Done: View {
       Text("表格公式已在重开时自动重算").foregroundStyle(Color.blueBlack)
     }
     Spacer()
+    Button("预览文件") { previewing = true }
+      .buttonStyle(PaperButton()).disabled(size == 0)
+      .fullScreenCover(isPresented: $previewing) {
+        VStack(spacing: 0) {
+          HStack {
+            Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            Spacer()
+            Button("完成") { previewing = false }.buttonStyle(Small())
+          }.padding(.horizontal, 16)
+          Divider()
+          if QLPreviewController.canPreview(url as NSURL) {
+            FilePreview(url: url)
+          } else {
+            Text("系统无法预览此文件").frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
+        }.background(Color.paper).tint(.seal)
+      }
     Button("分享文件") {
       s.shareItem = url
       s.panel = .share
@@ -639,4 +671,28 @@ struct Done: View {
     }
     Text("退出或完成处理后自动销毁原文临时副本").note()
   }
+}
+
+// Embed the preview without a share toolbar. The exported file stays in the outbox.
+struct FilePreview: UIViewControllerRepresentable {
+  let url: URL
+  final class Source: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+    let url: NSURL
+    init(_ url: URL) { self.url = url as NSURL }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int)
+      -> QLPreviewItem { url }
+    func previewController(_ controller: QLPreviewController, editingModeFor item: QLPreviewItem)
+      -> QLPreviewItemEditingMode { .disabled }
+    func previewController(_ controller: QLPreviewController, shouldOpen url: URL,
+      for item: QLPreviewItem) -> Bool { false }
+  }
+  func makeCoordinator() -> Source { Source(url) }
+  func makeUIViewController(context: Context) -> QLPreviewController {
+    let controller = QLPreviewController()
+    controller.dataSource = context.coordinator
+    controller.delegate = context.coordinator
+    return controller
+  }
+  func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
 }

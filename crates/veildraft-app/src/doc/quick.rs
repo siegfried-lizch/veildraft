@@ -857,6 +857,7 @@ pub fn export(
     for c in &s.candidates {
         if c.source != "ModelFusion"
             && c.confidence == "Low"
+            && !(r.plan_version.is_some() && plan.selected(&c.original))
             && !r.included_low_confidence_originals.contains(&c.original)
         {
             excluded.insert(c.original.clone());

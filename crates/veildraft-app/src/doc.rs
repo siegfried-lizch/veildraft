@@ -1848,6 +1848,7 @@ impl BatchSelection {
         for (word, meta) in &scan.low_confidence_candidates {
             if meta.source == "DefinitionOrGlossary"
                 && !options.confirmed_hints.contains_key(word)
+                && !(self.plan_version.is_some() && scan.plan.selected(word))
                 && find_alias(project, word).is_none()
             {
                 options.excluded_originals.insert(word.clone());

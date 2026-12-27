@@ -549,6 +549,47 @@ fn folders_csv_reports_and_restore_both_modes() {
 }
 
 #[test]
+fn select_all_default_kept_and_export_project_text() {
+    let (_dir, s) = setup();
+    let original =
+        "江苏省发展和改革委员会位于江苏省。星屿科技有限公司，星屿负责交付，星屿负责验收。";
+    let v = scan(&s, original);
+    let candidates = v["candidates"].as_array().unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c["original"] == "星屿" && c["defaultSelected"] == false)
+    );
+    let mut version = v["planVersion"].clone();
+    for c in candidates {
+        let plan = doc::mask_plan_update(
+            &s,
+            req(json!({
+                "scanSessionId":v["scanSessionId"], "planVersion":version,
+                "action":"toggle", "original":c["original"], "selected":true
+            })),
+        )
+        .unwrap();
+        version = plan["planVersion"].clone();
+    }
+    let out = doc::export_text(
+        &s,
+        req(json!({
+            "scanSessionId":v["scanSessionId"], "planVersion":version,
+            "taskId":"text", "amountMode":"Mask", "scaleRiskConfirmed":false
+        })),
+        None,
+    )
+    .unwrap();
+    let masked = out["maskedText"].as_str().unwrap();
+    assert!(
+        !masked.contains("江苏") && !masked.contains("星屿"),
+        "{masked}"
+    );
+    assert_eq!(restore(&s, masked)["restoredText"], original);
+}
+
+#[test]
 fn rule_hint_is_opt_in_and_bound() {
     let (_dir, s) = setup();
     let text = "星屿科技有限公司，星屿负责交付，星屿负责验收。";

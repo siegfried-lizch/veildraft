@@ -181,3 +181,87 @@ fn statutory_rate_does_not_consume_adjacent_ordinary_ratios() {
         text.as_bytes()
     );
 }
+
+#[test]
+fn select_all_overlapping_model_and_registered_terms_round_trip() {
+    for (phrase, rule, model, optional) in [
+        ("青屿示例", "青屿", "青屿示例", false),
+        ("青屿示例", "青屿示例", "青屿", false),
+        ("青屿示例", "青屿示", "屿示例", false),
+        ("江苏省", "江苏省", "江苏", true),
+        (
+            "江苏省发展和改革委员会",
+            "江苏省发展和改革委员会",
+            "江苏省发展",
+            true,
+        ),
+    ] {
+        let text = format!("甲方：{phrase}。");
+        let mut p = Project::new("合成".into()).unwrap();
+        if !optional {
+            p.add(Kind::Organization, rule.into(), vec![]).unwrap();
+        }
+        let input = Input {
+            format: Format::Txt,
+            data: text.as_bytes(),
+            policy: &Policy::default(),
+        };
+        let ins = p.doc_inspect_files(&[input]).pop().unwrap().unwrap();
+        let mut plan = MaskPlan::new(&p).unwrap();
+        plan.include(ins.file, &ins.fragments).unwrap();
+        if optional {
+            assert!(
+                ins.fragments[0]
+                    .candidates
+                    .hits
+                    .iter()
+                    .any(|hit| matches!(hit.kind, "region" | "public"))
+            );
+            assert!(!plan.selected(rule));
+            plan.edit(plan.version(), PlanEdit::Toggle(rule.into(), true))
+                .unwrap();
+        }
+        let start = text.find(model).unwrap();
+        plan.record_model_hints(
+            &text,
+            vec![ModelLocation {
+                occurrence: Occurrence {
+                    file: ins.file,
+                    location: ins.fragments[0].location.clone(),
+                    word: model.into(),
+                    source: "ModelFusion",
+                    snippet: String::new(),
+                },
+                range: start..start + model.len(),
+                anchor: None,
+            }],
+        )
+        .unwrap();
+        plan.edit(
+            plan.version(),
+            PlanEdit::ConfirmHint(
+                model.into(),
+                LowConfidenceMeta {
+                    source: "ModelFusion",
+                    suggested_kind: Kind::Organization,
+                    suggested_form: Form::Full,
+                    linked_entity_original: None,
+                },
+            ),
+        )
+        .unwrap();
+        let result = plan
+            .preview(&p, &[input], &Options::default())
+            .unwrap()
+            .commit(&mut p)
+            .unwrap();
+        let masked = std::str::from_utf8(&result.files[0].data).unwrap();
+        assert!(!phrase.chars().any(|c| masked.contains(c)), "{masked}");
+        assert_eq!(
+            p.text_restore_inline(masked, Selection::default(), false)
+                .unwrap()
+                .data,
+            text.as_bytes()
+        );
+    }
+}

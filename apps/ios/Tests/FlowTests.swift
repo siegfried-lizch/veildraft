@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import XCTest
 
@@ -58,6 +59,24 @@ final class FlowTests: XCTestCase {
       XCTAssertFalse(row.pending)
       XCTAssertEqual(row.on, replace)
     }
+    s.reset()
+  }
+  @MainActor func testSelectAllThenExport() async throws {
+    let s = Store()
+    s.start()
+    try await wait(s)
+    s.text = "江苏省发展和改革委员会位于江苏省。星河能源有限公司（以下简称“星河”）通知星河办理。"
+    s.inspect()
+    try await wait(s)
+    let terms = Term.rows(s.mask, [])
+    XCTAssertTrue(terms.contains { !$0.on })
+    s.edit(terms.filter { !$0.on }.map { $0.change(true) })
+    try await wait(s)
+    s.export()
+    try await wait(s)
+    XCTAssertEqual(s.page, .done)
+    let masked = s.result.str("maskedText")
+    XCTAssertFalse(masked.isEmpty || masked.contains("江苏") || masked.contains("星河"))
     s.reset()
   }
   @MainActor func testRegionReview() async throws {
@@ -148,6 +167,11 @@ final class FlowTests: XCTestCase {
       XCTAssertTrue(try Data(contentsOf: url) == original)
       let batch = s.result.obj("batch")
       let out = URL(fileURLWithPath: file.str("outputPath"))
+      XCTAssertTrue(QLPreviewController.canPreview(out as NSURL), out.pathExtension)
+      let source = FilePreview.Source(out)
+      let controller = QLPreviewController()
+      XCTAssertEqual(source.previewController(controller, editingModeFor: out as NSURL), .disabled)
+      XCTAssertFalse(source.previewController(controller, shouldOpen: url, for: out as NSURL))
       let returned = URL.temporaryDirectory.appendingPathComponent(out.lastPathComponent)
       try FileManager.default.copyItem(at: out, to: returned)
       defer { try? FileManager.default.removeItem(at: returned) }
@@ -185,6 +209,7 @@ final class FlowTests: XCTestCase {
     try await wait(s)
     let file = try XCTUnwrap(s.result.list("exportedFiles").first)
     let output = URL(fileURLWithPath: file.str("outputPath"))
+    XCTAssertTrue(QLPreviewController.canPreview(output as NSURL))
     let masked = try String(contentsOf: output, encoding: .utf8)
     XCTAssertNotEqual(original, masked)
     let batch = s.result.obj("batch")

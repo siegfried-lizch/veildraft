@@ -13,6 +13,11 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -146,6 +151,9 @@ fun Restore(d: Desk) {
 @Composable
 fun Done(d: Desk) {
     val ctx = LocalContext.current
+    val outputPath = d.output.s("outputPath")
+    var preview by remember(outputPath) { mutableStateOf(false) }
+    if (preview) FilePreview(outputPath) { preview = false }
     val restore = d.restoring
     val result = d.result
     val report = result.o("report")
@@ -241,6 +249,7 @@ fun Done(d: Desk) {
                         Act("立即清空") { d.expire(true) }
                     }
             }
+            if (d.isFile) Act("预览文件", Modifier.fillMaxWidth()) { preview = true }
             Act(
                 if (d.isFile) "分享文件" else if (restore) "安全复制原文" else "复制给 AI",
                 Modifier.fillMaxWidth(),
@@ -256,6 +265,90 @@ fun Done(d: Desk) {
                         .onFailure { toast(ctx, "无法访问系统剪贴板") }
             }
             Act(if (restore) "返回工作台" else if (d.isFile) "再处理一份" else "再脱敏一段", Modifier.fillMaxWidth()) { d.home() }
+        }
+    }
+}
+
+internal val previewTags = Regex(
+    """\[(?:(?:公司|机构|人员|地址|地区|标识|敏感词)[A-Z]+(?:英文名|英文简称|简称|曾用名)?[0-9]*(?:异体[0-9]+)?|(?:原文|金额|比率|数值)[0-9]+)\]"""
+)
+
+@Composable
+private fun FilePreview(path: String, close: () -> Unit) {
+    Dialog(
+        onDismissRequest = close,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = SecureFlagPolicy.SecureOn,
+        ),
+    ) {
+        ProtectDialog(true)
+        val offsets = remember(path) { mutableStateListOf(0) }
+        val offset = offsets.last()
+        key(path, offset) {
+            var page by remember { mutableStateOf<Obj?>(null) }
+            LaunchedEffect(path, offset) {
+                page = withContext(Dispatchers.IO) {
+                    try {
+                        Core.send("mobile_preview_output", obj("path" to path, "offset" to offset))
+                    } catch (_: Failure) {
+                        Obj()
+                    }
+                }
+            }
+            val next = page?.n("next") ?: 0
+            PreviewPage(
+                page, offsets.size, next > offset, close,
+                previous = {
+                    if (offsets.size > 1 && offsets.last() == offset) offsets.removeAt(offsets.lastIndex)
+                },
+                advance = { if (offsets.last() == offset && next > offset) offsets.add(next) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewPage(
+    data: Obj?, number: Int, hasNext: Boolean, close: () -> Unit,
+    previous: () -> Unit, advance: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().background(Paper).safeDrawingPadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Title("文件预览 · 只读") }
+            Act("完成") { close() }
+        }
+        Note("仅核对文字与表格内容。查看复杂排版请返回后点「分享文件」。")
+        val body = data?.s("text").orEmpty()
+        Box(Modifier.weight(1f).fillMaxWidth().background(Sheet).padding(12.dp)) {
+            when {
+                data == null -> Note("正在读取…")
+                !data.has("text") -> Note("无法预览，请返回核对文件", Ochre)
+                body.isBlank() -> Note("本页没有可显示的文字")
+                else -> Text(
+                    remember(body) {
+                        buildAnnotatedString {
+                            append(body)
+                            previewTags.findAll(body).forEach {
+                                addStyle(
+                                    SpanStyle(color = Seal, fontWeight = FontWeight.Bold),
+                                    it.range.first, it.range.last + 1,
+                                )
+                            }
+                        }
+                    },
+                    Modifier.verticalScroll(rememberScrollState()),
+                    fontSize = 16.sp, lineHeight = 25.sp, color = Ink,
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Act("上一页", enabled = number > 1) { previous() }
+            Note("第 $number 页")
+            Act("下一页", enabled = hasNext) { advance() }
         }
     }
 }

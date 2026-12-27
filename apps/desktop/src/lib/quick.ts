@@ -96,7 +96,7 @@ export function badgeOf(c: DetectedCandidateDto): ReviewBadgeKind | undefined {
 }
 const hintMeta = (c: DetectedCandidateDto) => ({ badge: badgeOf(c), linked: c.linkedEntityOriginal || undefined, conflict: c.reason === CONFLICT_REASON || undefined });
 
-/** 未登记的低置信提示（本地模型六类提示、两字短词）：默认不替换，勾选即由计划确认登记。 */
+/** 未登记的低置信提示（本地模型六类提示、两字短词）：默认保留，勾选即由计划确认登记。 */
 export function rowFromCandidate(c: DetectedCandidateDto): SummaryRow {
   const isPublic = !!c.isPublicInstitution;
   const isRegion = isRegionCandidate(c);

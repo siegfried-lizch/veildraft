@@ -9,6 +9,13 @@ class GuardTest {
     private val src = File("src/main/java/org/veildraft/android")
 
     @Test
+    fun previewHighlightsOnlyCompleteReplacementTags() {
+        val tags = listOf("[公司AB简称2异体1]", "[原文2]", "[比率3]", "[金额1]", "[地区A]")
+        val text = tags.joinToString(" ，") + "[公司A非代号][数值1"
+        assertEquals(tags, previewTags.findAll(text).map { it.value }.toList())
+    }
+
+    @Test
     fun rejectPathAndMisleadingNames() {
         for (name in
             listOf(
