@@ -7,10 +7,10 @@ import XCTest
 final class FlowTests: XCTestCase {
   @MainActor func wait(_ s: Store) async throws {
     for _ in 0..<600 {
-      if s.busy.isEmpty { break }
+      if !s.working { break }
       try await Task.sleep(nanoseconds: 50_000_000)
     }
-    XCTAssertTrue(s.busy.isEmpty)
+    XCTAssertFalse(s.working)
     if let problem = s.error {
       XCTFail(problem.info.str("code") + problem.info.str("title"))
       throw problem
@@ -114,10 +114,16 @@ final class FlowTests: XCTestCase {
     }
     let row = try XCTUnwrap(Term.rows(s.mask, []).first)
     s.context(row.raw)
+    XCTAssertTrue(s.updating)
+    XCTAssertTrue(s.busy.isEmpty)
     try await wait(s)
     XCTAssertFalse(s.samples.isEmpty)
     s.edit([row.change(false)])
+    XCTAssertTrue(s.updating)
+    XCTAssertTrue(s.busy.isEmpty)
+    s.edit([row.change(true)])  // Ignore a second tap before the first update returns.
     try await wait(s)
+    XCTAssertFalse(try XCTUnwrap(Term.rows(s.mask, s.kept).first { $0.id == row.id }).on)
     s.edit([row.change(true)])
     try await wait(s)
     s.export()

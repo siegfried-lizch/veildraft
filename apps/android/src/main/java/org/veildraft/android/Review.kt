@@ -117,6 +117,7 @@ fun Review(d: Desk) {
         }
     }
     fun toggle(rows: List<Term>, on: Boolean, checked: Boolean = false) {
+        if (d.updating) return
         val regions = rows.filter { it.group == 6 }
         if (on && regions.isNotEmpty() && !checked) {
             val conflicts =
@@ -130,7 +131,6 @@ fun Review(d: Desk) {
                 return
             }
         }
-        if (on && regions.isNotEmpty()) closed = closed - 6
         val edits =
             rows
                 .filter { !it.mandatory && (it.on != on || it.pending) }
@@ -284,7 +284,7 @@ fun Review(d: Desk) {
                         Row(
                             Modifier.fillMaxWidth().background(Sheet)
                                 .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                                    d.sheet = "数值处理"
+                                    if (!d.updating) d.sheet = "数值处理"
                                 }.heightIn(min = 52.dp).padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -301,7 +301,7 @@ fun Review(d: Desk) {
         }
         Line()
         if (d.isFile && (d.risks.isNotEmpty() || d.blocked))
-            Act("文档风险", inset.fillMaxWidth()) { d.sheet = "文档风险" }
+            Act("文档风险", inset.fillMaxWidth()) { if (!d.updating) d.sheet = "文档风险" }
         Act(
             when {
                 pending.isNotEmpty() -> "还有 ${pending.size} 个简称待确认"

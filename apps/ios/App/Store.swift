@@ -11,6 +11,8 @@ enum Panel: String, Identifiable {
   @Published var page = Page.home
   @Published var panel: Panel?
   @Published var busy = ""
+  @Published private(set) var updating = false
+  var working: Bool { updating || !busy.isEmpty }
   @Published var progress = 0.0
   @Published var error: Problem?
   @Published var hint = ""
@@ -64,16 +66,16 @@ enum Panel: String, Identifiable {
       options: .regularExpression) != nil
   }
   var canReceive: Bool {
-    files != nil && busy.isEmpty && panel == nil && error == nil && !picking
+    files != nil && !working && panel == nil && error == nil && !picking
       && [.home, .records, .settings].contains(page) && text.isEmpty
   }
   func run(
     _ title: String = "正在处理…", long: Bool = false, replay: Bool = true,
-    retryAction: (() -> Void)? = nil,
+    inlineUpdate: Bool = false, retryAction: (() -> Void)? = nil,
     _ work: @escaping (String) throws -> Object, then: @escaping (Object) -> Void
   ) {
-    guard busy.isEmpty else { return }
-    busy = title
+    guard !working else { return }
+    if inlineUpdate { updating = true } else { busy = title }
     progress = 0
     let id = UUID().uuidString
     task = long ? id : ""
@@ -97,7 +99,7 @@ enum Panel: String, Identifiable {
       let response = Result { try work(id) }
       DispatchQueue.main.async {
         if token != .invalid { UIApplication.shared.endBackgroundTask(token) }
-        self.busy = ""
+        if inlineUpdate { self.updating = false } else { self.busy = "" }
         self.task = ""
         self.retry = nil
         switch response {
@@ -107,7 +109,7 @@ enum Panel: String, Identifiable {
             (e as? Problem) ?? Problem((e as? Transfer.Failure)?.errorDescription ?? "无法安全处理文件")
           if problem.action == .retry && replay {
             self.retry = retryAction ?? { [weak store = self] in
-              store?.run(title, long: long, work, then: then)
+              store?.run(title, long: long, inlineUpdate: inlineUpdate, work, then: then)
             }
           }
           self.failure(problem)
@@ -356,10 +358,11 @@ enum Panel: String, Identifiable {
     }
   }
   func edit(_ changes: [Object]) {
+    guard !working, !changes.isEmpty else { return }
     panel = nil
     let m = mask
     run(
-      "正在更新…", replay: false,
+      "正在更新…", replay: false, inlineUpdate: true,
       { _ in
         var plan = m.obj("plan")
         for var p in changes {
@@ -370,15 +373,17 @@ enum Panel: String, Identifiable {
         return plan
       }
     ) { r in
-      for p in changes where p.str("action") == "toggle" { self.kept.insert(p.str("original")) }
+      self.kept.formUnion(changes.filter { $0.str("action") == "toggle" }.map { $0.str("original") })
       self.mask["plan"] = r
-      self.hint =
-        r.obj("mergedInto").isEmpty ? "" : "已合并到“" + r.obj("mergedInto").str("original") + "”"
+      if !r.obj("mergedInto").isEmpty {
+        self.hint = "已合并到“" + r.obj("mergedInto").str("original") + "”"
+      }
     }
   }
   var requiresStrip: Bool { risks.contains { $0.str("category") == "EmbeddedOle" } }
 
   func export(allow: Set<String> = []) {
+    guard !working else { return }
     panel = nil
     hits = []
     let stripOle = stripOle

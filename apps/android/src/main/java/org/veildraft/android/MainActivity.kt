@@ -381,7 +381,7 @@ fun App(d: Desk, pick: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!tabs) Act("返回", enabled = d.busy.isEmpty()) { back() }
+            if (!tabs) Act("返回") { if (d.busy.isEmpty()) back() }
             else
                 Box(Modifier.size(30.dp).background(Seal), Alignment.Center) {
                     Title("素", Sheet, 17)
@@ -404,6 +404,7 @@ fun App(d: Desk, pick: (String) -> Unit) {
             if (d.page == Page.Restore) Act("换记录") { d.history(true) }
             else if (d.page == Page.Review)
                 Act("补词") {
+                    if (d.updating) return@Act
                     d.focus = null
                     d.sheet = "补词"
                 }
@@ -475,7 +476,7 @@ fun App(d: Desk, pick: (String) -> Unit) {
                 }
             }
         }
-    if (d.busy.isNotEmpty())
+    if (d.busy.isNotEmpty() && !d.updating)
         AlertDialog(
             onDismissRequest = {},
             shape = shape,

@@ -1,6 +1,67 @@
 import XCTest
 
 final class Interaction: XCTestCase {
+  @MainActor func testToggleKeepsPosition() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+    let phones = (0..<18).map { String(13800138000 + $0) }.joined(separator: ",")
+    editor.typeText(phones + ",江苏省,浙江省,广东省,四川省,北京市,上海市,安徽省")
+    app.buttons["开始识别"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["一键脱敏"].waitForExistence(timeout: 20))
+    let list = app.scrollViews.firstMatch
+    let expand = app.buttons["展开"].firstMatch
+    for _ in 0..<5 {
+      if expand.exists && expand.isHittable { break }
+      list.swipeUp()
+    }
+    XCTAssertTrue(expand.isHittable)
+    expand.tap()
+    list.swipeUp()
+    let keep = app.buttons["江苏省，当前保留"].firstMatch
+    XCTAssertTrue(keep.isHittable)
+    let y = keep.frame.midY
+    keep.tap()
+    let replace = app.buttons["江苏省，当前替换"].firstMatch
+    XCTAssertTrue(replace.waitForExistence(timeout: 5))
+    XCTAssertTrue(replace.isHittable)
+    XCTAssertEqual(replace.frame.midY, y, accuracy: 2)
+    replace.tap()
+    XCTAssertTrue(keep.waitForExistence(timeout: 5))
+    XCTAssertTrue(keep.isHittable)
+    XCTAssertEqual(keep.frame.midY, y, accuracy: 2)
+
+    // Looking up context must also leave the expanded group at the same offset.
+    let row = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "江苏省", "保留原文")
+    ).firstMatch
+    XCTAssertTrue(row.isHittable)
+    row.tap()
+    let done = app.buttons["完成"].firstMatch
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    done.tap()
+    XCTAssertTrue(keep.isHittable)
+    XCTAssertEqual(keep.frame.midY, y, accuracy: 2)
+
+    app.buttons["全选"].firstMatch.tap()
+    XCTAssertTrue(replace.waitForExistence(timeout: 5))
+    XCTAssertTrue(replace.isHittable)
+    XCTAssertEqual(replace.frame.midY, y, accuracy: 2)
+
+    app.buttons["搜索"].firstMatch.tap()
+    let search = app.textFields.firstMatch
+    search.tap()
+    search.typeText("江苏")
+    XCTAssertEqual(search.value as? String, "江苏")
+    XCTAssertTrue(replace.waitForExistence(timeout: 5))
+    replace.tap()
+    XCTAssertTrue(keep.waitForExistence(timeout: 5))
+    XCTAssertEqual(search.value as? String, "江苏")
+  }
+
   @MainActor func testWork() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

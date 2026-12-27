@@ -60,7 +60,7 @@ extension Store {
     let offset = more ? samples.count : 0
     let session = mask.str("quickSessionId")
     run(
-      "正在核对…",
+      "正在核对…", inlineUpdate: true,
       { _ in
         try Bus.call(
           "quick_get_context_samples",
@@ -78,6 +78,7 @@ extension Store {
   }
 }
 struct MaskView: View {
+  private enum Anchor { case top }
   @EnvironmentObject var s: Store
   @Binding var abandon: Bool
   @State var collapsed: Set<Int> = [6, 7]
@@ -148,47 +149,54 @@ struct MaskView: View {
         TextField("搜索原文或代号", text: $search).padding(8).background(Color.sheet).padding(
           .horizontal, 16)
       }
-      ScrollView {
-        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-          if let waiting = items[-1] { section(-1, waiting) }
-          ForEach(groups.indices, id: \.self) { i in
-            if let list = items[i] { section(i, list) }
-          }
-          if items.isEmpty { Text("未找到词条，可手动补词").padding().note() }
-          if numeric.contains(where: { s.summary.num($0 + "Count") > 0 }) {
-            Section {
-              ForEach(numeric, id: \.self) { k in
-                Button {
-                  s.panel = .numbers
-                } label: {
-                  HStack {
-                    Text(labels[k]!)
-                    Text("\(s.summary.num(k+"Count")) 处").note()
-                    Spacer()
-                    Text(modeNames[s.mode[k]!]!).foregroundStyle(
-                      s.mode[k] == "Pass" ? Color.mute : .seal)
-                    Image(systemName: "chevron.right").font(.caption)
-                  }.padding(.horizontal, 8).frame(minHeight: 48).contentShape(Rectangle())
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            Color.clear.frame(height: 1).id(Anchor.top)
+            if let waiting = items[-1] { section(-1, waiting) }
+            ForEach(groups.indices, id: \.self) { i in
+              if let list = items[i] { section(i, list) }
+            }
+            if items.isEmpty { Text("未找到词条，可手动补词").padding().note() }
+            if numeric.contains(where: { s.summary.num($0 + "Count") > 0 }) {
+              Section {
+                ForEach(numeric, id: \.self) { k in
+                  Button {
+                    s.panel = .numbers
+                  } label: {
+                    HStack {
+                      Text(labels[k]!)
+                      Text("\(s.summary.num(k+"Count")) 处").note()
+                      Spacer()
+                      Text(modeNames[s.mode[k]!]!).foregroundStyle(
+                        s.mode[k] == "Pass" ? Color.mute : .seal)
+                      Image(systemName: "chevron.right").font(.caption)
+                    }.padding(.horizontal, 8).frame(minHeight: 48).contentShape(Rectangle())
+                  }
+                  Dot()
                 }
-                Dot()
+              } header: {
+                HStack {
+                  Text("数值").font(.sectionTitle)
+                  Spacer()
+                  Text("点开逐类设置").note()
+                }.frame(minHeight: 44).background(Color.paper)
+                Line()
               }
-            } header: {
-              HStack {
-                Text("数值").font(.sectionTitle)
-                Spacer()
-                Text("点开逐类设置").note()
-              }.frame(minHeight: 44).background(Color.paper)
-              Line()
             }
           }
-        }.background(Color.sheet).padding(.horizontal, 16)
-      }
-      // A new review replaces the scroll view even when the busy page was shown in between.
-      .id(s.reviewTask)
-      .onChange(of: s.reviewTask) { _ in
-        search = ""
-        searching = false
-        collapsed.remove(0)
+          // Invalidate stale lazy rows when a filter shrinks a scrolled list to one match.
+          // Keep the scroll view and the row identities stable during edits.
+          .id(search)
+          .background(Color.sheet).padding(.horizontal, 16)
+        }
+        .onChange(of: s.reviewTask) { task in
+          guard !task.isEmpty else { return }
+          search = ""
+          searching = false
+          collapsed.remove(0)
+          withAnimation { proxy.scrollTo(Anchor.top, anchor: .top) }
+        }
       }
       if !s.risks.isEmpty {
         Button("文档风险处理") { s.panel = .risk }.warning()

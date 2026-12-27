@@ -160,27 +160,9 @@ struct Work: View {
         Bus.queue.async { try? Bus.runtime() }
       }
   }
-  @ViewBuilder var content: some View {
-    if let error = s.error {
-      let info = error.info
-      VStack(spacing: 16) {
-        Text(info.str("title")).font(.heading)
-        if info.str("code") == "ERR_EMBEDDED_OLE_BLOCKED" {
-          Text("文档含内嵌附件，请先用电脑版剥离后再导入手机。")
-        } else if info.str("message") != info.str("title") {
-          Text(info.str("message"))
-        }
-        if info.str("code") == "ERR_REVIEW_CANDIDATES" { Text("复查发现新敏感词，请返回重新识别并核对。") }
-        Button(error.action.rawValue) { s.resolve(error) }.mainAction()
-      }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if !s.busy.isEmpty {
-      VStack(spacing: 16) {
-        Text(s.path?.lastPathComponent ?? "素稿").font(.heading)
-        ProgressView(value: s.progress)
-        Text(s.busy)
-        if !s.task.isEmpty { Button("取消") { _ = vd_cancel(s.task) } }
-      }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else {
+  var content: some View {
+    let blocked = s.error != nil || !s.busy.isEmpty
+    return ZStack {
       VStack(spacing: 0) {
         if top {
           header
@@ -224,6 +206,34 @@ struct Work: View {
           }.frame(height: 56)
         }
       }
+      .allowsHitTesting(!blocked && !s.updating)
+      .accessibilityHidden(blocked)
+      if blocked {
+        Color.paper.ignoresSafeArea()
+        status
+      }
+    }
+  }
+  @ViewBuilder var status: some View {
+    if let error = s.error {
+      let info = error.info
+      VStack(spacing: 16) {
+        Text(info.str("title")).font(.heading)
+        if info.str("code") == "ERR_EMBEDDED_OLE_BLOCKED" {
+          Text("文档含内嵌附件，请先用电脑版剥离后再导入手机。")
+        } else if info.str("message") != info.str("title") {
+          Text(info.str("message"))
+        }
+        if info.str("code") == "ERR_REVIEW_CANDIDATES" { Text("复查发现新敏感词，请返回重新识别并核对。") }
+        Button(error.action.rawValue) { s.resolve(error) }.mainAction()
+      }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if !s.busy.isEmpty {
+      VStack(spacing: 16) {
+        Text(s.path?.lastPathComponent ?? "素稿").font(.heading)
+        ProgressView(value: s.progress)
+        Text(s.busy)
+        if !s.task.isEmpty { Button("取消") { _ = vd_cancel(s.task) } }
+      }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
   func tab(_ title: String, _ page: Page, _ action: @escaping () -> Void) -> some View {

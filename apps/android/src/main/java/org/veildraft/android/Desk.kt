@@ -25,6 +25,8 @@ enum class Page {
 class Desk(val app: Application) : AndroidViewModel(app) {
     var page by mutableStateOf(Page.Home)
     var busy by mutableStateOf("")
+    var updating by mutableStateOf(false)
+        private set
     var progress by mutableStateOf(Obj())
     var error by mutableStateOf<Obj?>(null)
     var sheet by mutableStateOf("")
@@ -111,11 +113,14 @@ class Desk(val app: Application) : AndroidViewModel(app) {
     private fun launchWork(
         label: String = "正在处理…",
         cancelable: Boolean = false,
+        inlineUpdate: Boolean = false,
         retryAction: (() -> Unit)? = null,
         body: suspend () -> Unit,
     ) {
         if (busy.isNotEmpty()) return
         retry = null
+        // Keep the same single-flight guard for inline edits, back and export.
+        updating = inlineUpdate
         busy = label
         cancelled = false
         canCancel = cancelable
@@ -186,13 +191,14 @@ class Desk(val app: Application) : AndroidViewModel(app) {
                             page == Page.Import || sheet == "导出还原钥匙" -> null
                             retryAction != null -> retryAction
                             else -> {
-                                { launchWork(label, cancelable, body = body) }
+                                { launchWork(label, cancelable, inlineUpdate, body = body) }
                             }
                         }
                 }
             } finally {
                 ticker?.cancel()
                 busy = ""
+                updating = false
                 canCancel = false
             }
         }
@@ -406,7 +412,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
         if (choose) sheet = "换记录" else page = Page.Records
     }
 
-    fun edit(vararg edits: Obj) = launchWork {
+    fun edit(vararg edits: Obj) = launchWork(inlineUpdate = true) {
         sheet = ""
         for (edit in edits) {
             plan =
@@ -423,7 +429,7 @@ class Desk(val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun context(row: Term, more: Boolean = false) = launchWork {
+    fun context(row: Term, more: Boolean = false) = launchWork(inlineUpdate = true) {
         val offset = if (more) samples.size else 0
         val r =
             call(
