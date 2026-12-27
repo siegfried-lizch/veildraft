@@ -9,6 +9,14 @@ class GuardTest {
     private val src = File("src/main/java/org/veildraft/android")
 
     @Test
+    fun androidVersionMatchesGradle() {
+        val gradle = File("build.gradle").readText()
+        val version = Regex("""versionName\s+'([^']+)'""").find(gradle)!!.groupValues[1]
+        assertTrue(File(src, "Settings.kt").readText().contains("""Body("素稿 $version · Apache-2.0")"""))
+        assertTrue(File(src, "Core.kt").readText().contains(""".put("appVersion", "$version")"""))
+    }
+
+    @Test
     fun releaseOnlyEligibleTagsAndHighlightAllMatches() {
         val rows = listOf(
             ReleaseKey("A", "A", false), ReleaseKey("A", "A", false),

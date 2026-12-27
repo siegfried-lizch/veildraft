@@ -116,7 +116,7 @@ object Core {
         val p =
             memory(ctx)
                 .put("platform", "android")
-                .put("appVersion", "1.0.0")
+                .put("appVersion", "1.0.1")
                 .put("dataDir", data.canonicalPath)
                 .put("cacheDir", ctx.cacheDir.canonicalPath)
                 .put("nerAssetDir", model.canonicalPath)

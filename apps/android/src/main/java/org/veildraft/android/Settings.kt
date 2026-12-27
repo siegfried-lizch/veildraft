@@ -66,7 +66,7 @@ fun Settings(d: Desk) = Stack {
     Title("使用边界与离线说明")
     Line()
     Boundaries()
-    Body("素稿 1.0.0 · Apache-2.0")
+    Body("素稿 1.0.1 · Apache-2.0")
     Note(if (d.ready) "本机自检通过" else "正在自检", Pine)
     Act("第三方声明") { d.licenses() }
 }
