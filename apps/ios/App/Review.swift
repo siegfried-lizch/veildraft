@@ -385,7 +385,7 @@ struct ReviewPanel: View {
     case .risk:
       Text("文档风险处理").font(.heading)
       ForEach(s.risks.indices, id: \.self) { i in risk(s.risks[i]) }
-      Button("排除此文件") { s.reset() }
+      Button("排除此文件") { s.reset() }.buttonStyle(PaperButton())
     case .numbers: numbers
     case .context: context
     case .edit:
@@ -526,7 +526,9 @@ struct ReviewPanel: View {
         marked(item, true)
       }.padding(12).background(Color.sheet).border(i == 0 ? Color.seal : .clear)
     }
-    if s.samples.count < s.total { Button("加载更多") { s.context(s.current, more: true) } }
+    if s.samples.count < s.total {
+      Button("加载更多") { s.context(s.current, more: true) }.buttonStyle(PaperButton())
+    }
     HStack {
       if !s.current.str("entityId").isEmpty {
         Button("改词") { s.panel = .edit }
@@ -536,7 +538,7 @@ struct ReviewPanel: View {
         Button("总是放行") { s.rule(["action": "Allow", "term": s.current.str("original")]) }
         Button("总是替换") { s.rule(["action": "Block", "term": s.current.str("original")]) }
       }
-    }
+    }.buttonStyle(PaperButton())
   }
 }
 struct RestoreView: View {

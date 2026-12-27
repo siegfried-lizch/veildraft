@@ -16,6 +16,22 @@ final class FlowTests: XCTestCase {
       throw problem
     }
   }
+  @MainActor func testRiskActionUsesSheetWidth() throws {
+    let store = Store()
+    store.mask = ["files": [["risks": [["category": "WordEmbeddedWorkbooks"]]]]]
+    let panel = VStack(alignment: .leading, spacing: 12) {
+      ReviewPanel(panel: .risk)
+    }.environmentObject(store).buttonStyle(Small()).foregroundStyle(Color.ink)
+      .background(Color.paper).dynamicTypeSize(.large)
+    let renderer = ImageRenderer(content: panel)
+    renderer.proposedSize = ProposedViewSize(width: 320, height: nil)
+    let image = try XCTUnwrap(renderer.uiImage)
+    XCTAssertEqual(image.size.width, 320)
+    let shot = XCTAttachment(image: image)
+    shot.name = "文档风险处理"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
   @MainActor func testPasswordMemoryPressureKeepsRecognitionAndPendingFile() {
     let info: Object = ["code": "ERR_MOBILE_MEMORY_EXCEEDED"]
     for command in ["quick_export_key_file", "quick_import_key_file", "pack_inspect_readonly"] {

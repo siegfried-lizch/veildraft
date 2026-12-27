@@ -236,7 +236,9 @@ struct Work: View {
         Text(s.path?.lastPathComponent ?? "素稿").font(.heading)
         ProgressView(value: s.progress)
         Text(s.busy)
-        if !s.task.isEmpty { Button("取消") { _ = vd_cancel(s.task) } }
+        if !s.task.isEmpty {
+          Button("取消") { _ = vd_cancel(s.task) }.buttonStyle(PaperButton())
+        }
       }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
