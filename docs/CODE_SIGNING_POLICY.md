@@ -1,5 +1,11 @@
 # VeilDraft 代码签名政策
 
+## v1.1.0
+
+macOS arm64 正式发行时，VeilDraft.app、PDFium、ONNX Runtime 和 DMG 须由同一团队使用 Developer ID Application 证书签名，并启用硬化运行时和安全时间戳。应用和 DMG 须分别通过 Apple 公证并装订票据。发行 ZIP 须包含已装订的应用。发布前，解压后的应用与 DMG 均须通过 Gatekeeper 检查。
+
+Windows x64 便携包仍未签名，SmartScreen 可能显示未知发布者。请从 [GitHub Releases](https://github.com/siegfried-lizch/veildraft/releases) 下载 v1.1.0 的安装包和同版 `SHA256SUMS`。解压前在 PowerShell 中运行 `Get-FileHash -Algorithm SHA256 .\VeilDraft-1.1.0-Windows-x64-portable.zip`，将结果与清单中同名文件的摘要逐位比对。如不一致，请勿运行。
+
 ## v1.0.2
 
 macOS arm64 的 VeilDraft.app、PDFium、ONNX Runtime 和 DMG 均由同一团队使用 Developer ID Application 证书签名，启用了硬化运行时和安全时间戳。应用和 DMG 分别通过 Apple 公证并装订票据。发行 ZIP 包含已装订的应用。解压后的应用与 DMG 均通过 Gatekeeper 检查。
