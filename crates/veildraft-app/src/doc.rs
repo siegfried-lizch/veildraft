@@ -422,12 +422,12 @@ fn context_samples(
     let mut count = 0;
     let mut first_tag = None;
     let model_context = scan.plan.model_context(original);
-    let region_context = scan.plan.region_context(original);
+    let term_context = scan.plan.term_context(original);
     for ((id, location), text) in scan.locations.iter().zip(&scan.texts) {
         let text = text.text();
         let ranges = if let Some(ranges) = &model_context {
             ranges(text)
-        } else if let Some(ranges) = &region_context {
+        } else if let Some(ranges) = &term_context {
             ranges(text)
         } else {
             veildraft_core::ner::matching_ranges(text, original)
@@ -754,6 +754,7 @@ fn review_batch(
         _ => return Ok(vec![]),
     };
     let mut cache = BTreeMap::new();
+    let mut predict = model.batch_predictor();
     let mut changes = vec![];
     for (index, (text, det)) in parts.iter().enumerate() {
         let text = *text;
@@ -773,7 +774,10 @@ fn review_batch(
         );
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let suggestions = model_suggestions(&mut cache, text, || {
-                model.predict(text, &|| progress.check().is_err() || !matches!(&*lock(&state.ner_status),Ner::Ready(_,active) if Arc::ptr_eq(active,&model)))
+                predict(text, &|| {
+                    progress.check().is_err()
+                        || !matches!(&*lock(&state.ner_status),Ner::Ready(_,active) if Arc::ptr_eq(active,&model))
+                })
             })?;
             let mut adjusted = (**det).clone();
             let hints = project.rescreen(text, &mut adjusted, model.as_ref(), suggestions)?;
@@ -791,6 +795,7 @@ fn review_batch(
         };
         changes.push((index, adjusted, extra));
     }
+    drop(predict);
     if !matches!(&*lock(&state.ner_status),Ner::Ready(_,active) if Arc::ptr_eq(active,&model)) {
         return Ok(vec![]);
     }

@@ -8,6 +8,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_STORED
 
 from prepare import ROOT, HERE, ORT, manifest
+from release_paths import check_zip
 
 
 def require(ok, msg):
@@ -35,8 +36,8 @@ def verify(apk):
     require('android:dataExtractionRules' in tree and 'android:debuggable' not in tree, 'Release flags')
     require(apk.stat().st_size <= 200_000_000, 'Package larger than 200 MB')
     with ZipFile(apk) as z:
+        check_zip(z)
         files = set(z.namelist())
-        require(len(files) == len(z.namelist()), 'Duplicate paths')
         model = 'assets/base-int8/int8.onnx'
         require({p for p in files if p.endswith('.onnx')} == {model}, 'Model inventory')
         require(z.getinfo(model).compress_type == ZIP_STORED, 'Compressed model')

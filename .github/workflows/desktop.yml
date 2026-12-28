@@ -65,7 +65,11 @@ jobs:
         run: python scripts/prepare-pdfium.py win
       - name: 构建独立 exe
         if: runner.os == 'Windows'
-        run: npm --prefix apps/desktop run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
+        shell: pwsh
+        run: |
+          $env:CARGO_ENCODED_RUSTFLAGS = python scripts/release_paths.py rustflags
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix apps/desktop run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked
       - name: 生成便携 ZIP 并逐项核验
         if: runner.os == 'Windows'
         run: python scripts/package-windows.py

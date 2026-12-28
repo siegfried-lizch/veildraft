@@ -117,6 +117,8 @@ jobs:
           if ($env:RUNNER_ARCH -ne 'X64') { throw "需要 x64 主机" }
           python scripts/prepare-pdfium.py win
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CARGO_ENCODED_RUSTFLAGS = python scripts/release_paths.py rustflags
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix apps/desktop run tauri -- build --ci --no-bundle --target x86_64-pc-windows-msvc -- --locked --offline
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/package-windows.py

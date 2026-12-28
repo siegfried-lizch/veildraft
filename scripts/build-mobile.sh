@@ -24,4 +24,6 @@ case "$target" in
         ;;
     *) echo "unsupported target: $target" >&2; exit 1 ;;
 esac
+CARGO_ENCODED_RUSTFLAGS=$(python3 scripts/release_paths.py rustflags)
+export CARGO_ENCODED_RUSTFLAGS
 cargo rustc --offline --locked --release -p veildraft-mobile --target "$target" --crate-type "$kind"

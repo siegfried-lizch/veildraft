@@ -269,7 +269,7 @@ fn registered_broker() -> Project {
 fn registered_short_name_across_slide_runs_and_breaks() {
     for path in [SLIDE, "ppt/notesSlides/notesSlide1.xml"] {
         for (first, sep, second) in [
-            ("拟在上海证券", "\n  ", "交易所上市。"),
+            ("上海证券拟在上海证券", "\n  ", "交易所上市。"),
             ("主承销商：上海证券", "<a:br/>", "交易所：上交所"),
             ("主承销商：上海证券", "<a:tab/>", "交易所：上交所"),
         ] {
@@ -286,17 +286,26 @@ fn registered_short_name_across_slide_runs_and_breaks() {
                 Format::Pptx,
                 &data,
                 keep_images(),
-                &["上海证券"],
+                if sep.trim().is_empty() {
+                    &[]
+                } else {
+                    &["上海证券"]
+                },
             );
             let xml = part(&out, path);
-            assert!(xml.contains(sep) && xml.contains(second) && xml.contains("简称]"));
+            assert!(xml.contains(sep) && xml.contains(second));
+            assert_eq!(xml.matches("简称]").count(), 1);
+            assert_eq!(
+                xml.matches("上海证券").count(),
+                usize::from(sep.trim().is_empty())
+            );
         }
     }
 }
 
 #[test]
 fn registered_short_name_in_rich_cells() {
-    let runs = "<r><t>拟在上海证券</t></r>\n  <r><t>交易所上市。</t></r>";
+    let runs = "<r><t>上海证券拟在上海证券</t></r>\n  <r><t>交易所上市。</t></r>";
     for (path, old) in [
         (SHEET, "<t>对照</t>".to_owned()),
         ("xl/sharedStrings.xml", format!("<t>{NAME}</t>")),
@@ -307,10 +316,11 @@ fn registered_short_name_in_rich_cells() {
             Format::Xlsx,
             &data,
             Policy::default(),
-            &["上海证券"],
+            &[],
         );
         let xml = part(&out, path);
-        assert!(xml.contains("简称]") && xml.contains("交易所上市。"));
+        assert_eq!(xml.matches("简称]").count(), 1);
+        assert!(xml.contains("拟在上海证券") && xml.contains("交易所上市。"));
     }
 }
 
@@ -356,5 +366,119 @@ fn workbook_chart_text_box_and_comment_roundtrip() {
     );
     for path in [chart, drawing, comments] {
         assert!(part(&out, path).contains("[公司"), "{path}");
+    }
+}
+
+#[test]
+fn readable_residue_distinguishes_broker_from_exchange_across_runs() {
+    let body = "<w:p><w:r><w:t>上海证券</w:t></w:r><w:r><w:t>交易所收到</w:t></w:r>
+                <w:r><w:t>上海证券</w:t></w:r><w:r><w:t>的材料。</w:t></w:r></w:p><w:sectPr>";
+    let data = modify(WORD, DOC, "<w:sectPr>", body);
+    let hits = registered_broker()
+        .doc_scan_residue(Format::Docx, &data)
+        .unwrap();
+    let hit = hits
+        .iter()
+        .find(|h| h.part == DOC && h.original == "上海证券")
+        .unwrap();
+    assert_eq!(hit.count, 1);
+    assert!(hit.snippet.contains("上海证券交易所收到上海证券的材料。"));
+    assert!(!hit.snippet.contains("<w:") && !hit.snippet.contains("</w:"));
+}
+
+#[test]
+fn public_exchange_proof_is_scoped_to_each_run_and_part() {
+    let body = "<w:p><w:r><w:t>主承销商：上海证券。拟在上</w:t></w:r>
+    <w:r><w:rPr><w:b/></w:rPr><w:t>海证券</w:t></w:r>
+    <w:r><w:t>交易所上市。向上海证券交易所递交材料。</w:t></w:r></w:p><w:sectPr>";
+    let data = modify(WORD, DOC, "<w:sectPr>", body);
+    let out = roundtrip_in(registered_broker(), Format::Docx, &data, track(), &[NAME]);
+    let xml = part(&out, DOC);
+    assert_eq!(xml.matches("简称]").count(), 1);
+    assert!(xml.contains("海证券") && xml.contains("向上海证券交易所"));
+    let p = registered_broker();
+    for bad in [
+        modify(&out, DOC, "向上海证券交易所", "上海证券。向上海证券交易所"),
+        modify(
+            &out,
+            DOC,
+            "<w:sectPr>",
+            r#"<w:p><w:r><w:t>上海证券</w:t></w:r></w:p><w:p><w:r><w:t>交易所</w:t></w:r></w:p><w:sectPr>"#,
+        ),
+        modify(&out, DOC, "<w:sectPr>", "<!-- 上海证券 --><w:sectPr>"),
+        change(&out, "custom/extra.xml", "<x v=\"上海证券\"/>".as_bytes()),
+        change(&out, "custom/extra.xml", "<x>上海证券交易所</x>".as_bytes()),
+        change(&out, "word/media/image9.png", "二进制上海证券".as_bytes()),
+        change(
+            &out,
+            "word/media/image9.png",
+            &"上海证券"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        let leaks = p.doc_scan_residue(Format::Docx, &bad).unwrap();
+        assert!(
+            leaks.iter().any(|h| h.original == "上海证券"),
+            "必须拦截同文未获保护位置 {leaks:?}"
+        );
+    }
+}
+
+#[test]
+fn no_exchange_exemption_across_alternate_branches_or_fields() {
+    for extra in [
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a"><a:r><a:t>上海证券</a:t></a:r></mc:Choice><mc:Fallback><a:r><a:t>交易所</a:t></a:r></mc:Fallback></mc:AlternateContent>"#,
+        r#"<a:r><a:t>上海证券</a:t></a:r><a:extLst><a:ext uri="urn:synthetic"><x:t xmlns:x="urn:synthetic">交易所</x:t></a:ext></a:extLst>"#,
+    ] {
+        let data = modify(PPT, SLIDE, "</a:p>", &format!("</a:p><a:p>{extra}</a:p>"));
+        let out = roundtrip_in(
+            registered_broker(),
+            Format::Pptx,
+            &data,
+            keep_images(),
+            &["上海证券"],
+        );
+        assert!(part(&out, SLIDE).contains("简称]"));
+    }
+}
+
+#[test]
+fn institution_region_proof_never_crosses_blocks_or_exempts_hidden_text() {
+    let mut p = project();
+    p.add(EntityKind::Region, "南京".into(), vec![]).unwrap();
+    let body = "<w:p><w:r><w:t>南京。南</w:t></w:r><w:r><w:t>京大</w:t></w:r><w:r><w:t>学。南京</w:t><w:br/><w:t>大学。</w:t></w:r></w:p><w:sectPr>";
+    let data = modify(WORD, DOC, "<w:sectPr>", body);
+    let policy = track();
+    let opts = Options {
+        included_regions: ["南京".into()].into(),
+        ..Default::default()
+    };
+    let out = p
+        .doc_export_masked(&[input(Format::Docx, &data, &policy)], &opts)
+        .unwrap()
+        .files
+        .remove(0)
+        .data;
+    let xml = part(&out, DOC);
+    assert_eq!(xml.matches("[地区A]").count(), 2);
+    assert!(xml.contains("京大"));
+    assert!(p.doc_scan_residue(Format::Docx, &out).unwrap().is_empty());
+    for bad in [
+        change(&out, "custom/extra.xml", "<x>南京大学</x>".as_bytes()),
+        modify(
+            &out,
+            DOC,
+            "<w:sectPr>",
+            "<w:p><w:r><w:t>南京</w:t></w:r></w:p><w:p><w:r><w:t>大学</w:t></w:r></w:p><w:sectPr>",
+        ),
+    ] {
+        assert!(
+            p.doc_scan_residue(Format::Docx, &bad)
+                .unwrap()
+                .iter()
+                .any(|h| h.original == "南京")
+        );
     }
 }

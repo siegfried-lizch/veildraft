@@ -22,6 +22,7 @@ use crate::{
 pub use pdf::bind_pdfium;
 pub use restore::*;
 pub use scan::Leak;
+pub(crate) use scan::{prefix_ranges, region_ranges};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -682,7 +683,10 @@ impl Project {
         for (_, file, plan) in &mut plans {
             for (i, b) in plan.blocks.iter_mut().enumerate() {
                 yield_batch(i);
-                let mut hits = index.detection.registered_hits(&b.text);
+                let mut hits = index.detection.registered_in(
+                    &b.text,
+                    b.xml.as_ref().map_or(&[][..], |s| s.breaks.as_slice()),
+                );
                 if let Some(matches) = &model_matches {
                     hits.extend(matches(&b.text));
                     mask_plan::correct_hits(&mut hits)?;

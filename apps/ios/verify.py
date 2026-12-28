@@ -7,6 +7,9 @@ import subprocess
 import sys
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from release_paths import check_tree
+
 root = Path(__file__).resolve().parent
 repo = root.parents[1]
 
@@ -81,6 +84,7 @@ if len(sys.argv)==1:
 archive = Path(sys.argv[1])
 app = archive / "Products/Applications/VeilDraft.app"
 ext = app / "PlugIns/Handoff.appex"
+check_tree(app)
 verify_info(app/"Info.plist")
 assert plist(ext/"Info.plist")["NSExtension"]["NSExtensionPointIdentifier"]=="com.apple.share-services"
 assert not list(ext.rglob("*.onnx"))

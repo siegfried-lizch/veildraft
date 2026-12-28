@@ -217,3 +217,53 @@ pub(super) fn scan(text: &str, hits: &mut Vec<Hit>) {
             && standalone(text, h.start, h.end)
     });
 }
+
+// 这些名称仅约束已勾选地区的扩展匹配，不新增公司候选，也不改变已识别
+// 的法人、分支机构或证券的原有类别。两部分都要求正向证据，不吸收任意词干。
+pub(super) fn institutions(text: &str) -> Vec<Hit> {
+    static END: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            "^(?:(?:交通|理工|工业|农业|科技|工程|师范|医科|中医药|药科|财经|金融|商科|外国语|",
+            "航空航天|邮电|建筑|林业|海洋|体育|艺术|音乐|政法|民族|科学技术|电子科技|信息工程|",
+            "职业技术|职业|开放|联合|城市|公安|警察|经贸|工商|医|卫生|传媒|教育|电力|大学医|建筑科技|农林|石油|工业技术|经济贸易|工商职业技术)?(?:大学|学院)",
+            "|(?:第[一二三四五六七八九十0-9]{1,3})?(?:人民|儿童|妇幼|中心|中医|中医药|口腔|肿瘤|",
+            "综合|妇产|眼科|精神卫生|胸科|康复|市立|附属|红十字|协和|同仁|友谊|华山|瑞金|中山|仁济|积水潭|人民解放军总|妇女儿童|口腔专科)?医院|妇幼保健院|中医院",
+            "|(?:农村商业|城市商业|农村合作|农商|商业|发展|浦东发展)?银行|农商行|分行|支行)"
+        ))
+    });
+    if ![
+        "大学",
+        "学院",
+        "医院",
+        "保健院",
+        "银行",
+        "商行",
+        "分行",
+        "支行",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+    {
+        return vec![];
+    }
+    let mut guards = vec![];
+    for place in NAMES.0.find_overlapping_iter(text) {
+        let Some(tail) = END.find(&text[place.end()..]) else {
+            continue;
+        };
+        let end = place.end() + tail.end();
+        let after = &text[end..];
+        // “大学生就业”“银行业”“银行卡”本身不构成机构证据。
+        if (tail.as_str().ends_with("大学")
+            && after.starts_with('生')
+            && !after.starts_with("生命科学"))
+            || (tail.as_str().ends_with("银行") && after.starts_with(['业', '卡', '间']))
+            || (matches!(tail.as_str(), "分行" | "支行")
+                && !text[..place.start()].ends_with("银行"))
+        {
+            continue;
+        }
+        guards.push(Hit::new(place.start()..end, "public"));
+    }
+    guards
+}

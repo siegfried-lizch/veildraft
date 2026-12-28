@@ -1286,3 +1286,35 @@ fn model_hint_counts_context_highlights_and_export_cover_later_mentions() {
     assert!(!masked.contains("星屿"));
     assert_eq!(t.save(text(masked))["restoredText"], original);
 }
+
+#[test]
+fn selected_short_region_context_tracks_export_with_long_form_retained() {
+    let t = Test::new();
+    let original = "江苏、江苏省。江苏省内。江苏省人民医院。";
+    let scan = t.inspect(text(original), "Mask");
+    let mut args = export_args(&scan["mask"]);
+    for (word, selected) in [("江苏省", false), ("江苏", true)] {
+        let plan = t.ok(
+            "mask_plan_update",
+            json!({
+                "scanSessionId":args["quickSessionId"], "planVersion":args["planVersion"],
+                "action":"toggle", "original":word, "selected":selected,
+            }),
+        );
+        args["planVersion"] = plan["planVersion"].clone();
+    }
+    let samples = t.ok(
+        "quick_get_context_samples",
+        json!({
+            "quickSessionId": args["quickSessionId"], "original":"江苏"
+        }),
+    );
+    let out = t.ok("quick_export_masked", args);
+    let masked = out["maskedText"].as_str().unwrap();
+    assert_eq!(masked, "[地区A]、[地区A]省。[地区A]省内。江苏省人民医院。");
+    assert_eq!(
+        samples["totalOccurrences"],
+        masked.matches("[地区A]").count()
+    );
+    assert_eq!(t.save(text(masked))["restoredText"], original);
+}

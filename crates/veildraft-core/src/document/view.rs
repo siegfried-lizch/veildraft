@@ -168,7 +168,16 @@ pub fn scan_page<'a>(
         .clone()
         .flat_map(|(loc, text)| sections(loc, text));
     if plan.model_sites.is_empty() {
-        return page(blocks, terms, project, request);
+        return render(
+            blocks,
+            terms,
+            project,
+            request,
+            Some(Positions {
+                plan,
+                lines: BTreeMap::new(),
+            }),
+        );
     }
     if !plan.contains_file(file) {
         return Err(Error::Stale);
@@ -300,6 +309,35 @@ fn render<'a>(
             }
         }
     }
+    // 已选地名从替换索引取实际位置。普通最长词着色会让保留的「江苏省」
+    // 挡住已选的「江苏」，也会把机构内部误画成待替换。
+    let mut regions = BTreeMap::new();
+    let mut prefixes = BTreeSet::new();
+    let plan = positions.as_ref().map(|pos| pos.plan);
+    let lookup = plan.map(MaskPlan::project).or(project);
+    let index = lookup.and_then(|p| {
+        for e in p.entities().iter().filter(|e| e.active) {
+            for a in &e.aliases {
+                let k = key(&a.original);
+                if e.kind == crate::model::Kind::Region
+                    && words.get(&k).is_some_and(|(_, state)| *state == WillMask)
+                {
+                    if let Some(style) = words.remove(&k) {
+                        regions.insert(k, style);
+                    }
+                } else if crate::ner::protect::eligible(e, a, p.rules()) {
+                    prefixes.insert(k);
+                }
+            }
+        }
+        (!regions.is_empty()).then(|| {
+            let selected = |k: &str| regions.contains_key(k);
+            match plan {
+                Some(plan) => plan.term_index(selected),
+                None => crate::ner::DetectionIndex::for_regions(p, selected),
+            }
+        })
+    });
     let matcher = AhoCorasick::builder()
         .match_kind(MatchKind::LeftmostLongest)
         .build(words.keys())
@@ -341,15 +379,47 @@ fn render<'a>(
         // 与识别管线使用同一字形边界表，NFKC 展开后不能只高亮半个字形。
         let (folded, map) = crate::ner::normalize(text);
         let compact = crate::ner::Compact::new(&folded);
+        let protected: BTreeSet<_> = if prefixes.is_empty() {
+            BTreeSet::new()
+        } else {
+            crate::ner::protect::prefixes(text, &[])
+                .map(|r| (r.start, r.end))
+                .collect()
+        };
         let mut marks: Vec<_> = matcher
             .find_iter(&compact.text)
             .filter_map(|m| {
                 let span =
                     map[compact.original(m.start())]?..map[compact.original(m.end() - 1) + 1]?;
+                if protected.contains(&(span.start, span.end))
+                    && prefixes.contains(&compact.text[m.range()])
+                {
+                    return None;
+                }
                 let (tag, state) = styles[m.pattern().as_usize()];
                 Some(Mark { span, tag, state })
             })
             .collect();
+        if let Some(index) = &index {
+            let mut selected = Vec::new();
+            for hit in index
+                .registered_hits(text)
+                .into_iter()
+                .filter(|h| h.kind == "region")
+            {
+                let span = hit.start..hit.end;
+                if let Some(&(tag, state)) = regions.get(&key(&text[span.clone()])) {
+                    selected.push(Mark { span, tag, state });
+                }
+            }
+            marks.retain(|m| {
+                !selected
+                    .get(selected.partition_point(|r| r.span.end <= m.span.start))
+                    .is_some_and(|r| r.span.start < m.span.end)
+            });
+            marks.extend(selected);
+            marks.sort_by_key(|m| m.span.start);
+        }
         if let Some(sites) = positions.as_ref().and_then(|p| p.lines.get(&block_index)) {
             for (key, span) in sites {
                 if let Some(&(tag, state)) = scoped.get(key)

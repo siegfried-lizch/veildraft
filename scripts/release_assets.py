@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from model_assets import MAC, WIN, ROOT, assets, manifest
+from release_paths import checked_chunks
 
 MODELS = "https://huggingface.co/siegfried-lizch/veildraft-ner-zh"
 WHEELS = {
@@ -89,7 +90,7 @@ def inspect_archive(path, runtime, *, mac_signed_hashes=None):
         for name in sorted(files):
             with archive.open(name) as stream:
                 digest = sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                for chunk in checked_chunks(stream, name):
                     digest.update(chunk)
                 sums[name] = digest.hexdigest()
                 if name in expected and sums[name] != expected[name]:

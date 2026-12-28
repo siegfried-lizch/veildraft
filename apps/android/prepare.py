@@ -7,11 +7,12 @@ from zipfile import ZipFile
 import subprocess
 import shutil
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+from release_assets import download, manifest, MODELS
+from release_paths import clang_flags
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-from release_assets import download, manifest, MODELS
-
 OUT = HERE / 'build/mobile'
 LIB = OUT / 'jni/arm64-v8a'
 ASSETS = OUT / 'assets'
@@ -40,7 +41,7 @@ def prepare():
     host = 'darwin' if sys.platform == 'darwin' else 'linux'
     clang = Path(os.environ['ANDROID_NDK_HOME']) / 'toolchains/llvm/prebuilt' / (
         host + '-x86_64/bin/aarch64-linux-android26-clang')
-    subprocess.run([clang, '-shared', '-fPIC', '-O2', '-Wl,-z,defs,-z,max-page-size=16384',
+    subprocess.run([clang, *clang_flags(), '-shared', '-fPIC', '-O2', '-Wl,-z,defs,-z,max-page-size=16384',
                     HERE/'src/main/bridge.c', '-L', LIB, '-lveildraft_mobile',
                     '-o', LIB/'libbridge.so'], check=True)
     for name, digest in manifest().items():

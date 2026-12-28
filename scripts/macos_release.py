@@ -8,6 +8,7 @@ import subprocess
 from uuid import UUID
 
 from release_assets import MAC, inspect_archive
+from release_paths import check_tree
 
 
 def check_notary_receipt(path):
@@ -22,6 +23,7 @@ def verify_volume(volume, app):
     mounted = volume / app.name
     if mounted.is_symlink() or not mounted.is_dir():
         raise SystemExit("请从仅含 VeilDraft.app 的父目录制盘，确保卷根包含完整应用")
+    check_tree(mounted)
     subprocess.run(["diff", "-qr", app, mounted], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", mounted], check=True)
 

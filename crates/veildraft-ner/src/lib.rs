@@ -5,7 +5,7 @@ mod filter;
 use ort::{session::Session, value::Tensor};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::Path,
     sync::{Mutex, OnceLock},
@@ -151,19 +151,35 @@ pub struct LocalModel {
     _permit: Permit,
 }
 
+// 固定 [1,128] 的量化图逐窗执行。只在实测的多核 Apple 桌面提高精细档
+// 算子内并行度，至少留三分之一逻辑核给系统。显式限额始终优先。
+fn intra_threads(variant: Variant, cores: usize, limit: usize) -> usize {
+    let budget = if cfg!(any(target_os = "ios", target_os = "android")) {
+        (cores / 2).min(2)
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        && variant == Variant::Large
+        && cores >= 10
+    {
+        (cores.min(12) * 2) / 3
+    } else {
+        (cores / 2).min(4)
+    };
+    budget.min(limit).max(1)
+}
+
 impl LocalModel {
     pub fn load(directory: &Path, variant: Variant) -> Result<Self> {
         if IN_USE.swap(true, Ordering::Acquire) {
             return Err(Error::Invalid);
         }
-        Self::open(directory, variant, Permit, 4)
+        Self::open(directory, variant, Permit, usize::MAX)
     }
     pub fn load_until(
         directory: &Path,
         variant: Variant,
         current: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        Self::load_limited(directory, variant, 4, current)
+        Self::load_limited(directory, variant, usize::MAX, current)
     }
     pub fn load_limited(
         directory: &Path,
@@ -218,13 +234,8 @@ impl LocalModel {
             return Err(Error::Invalid);
         }
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let max_threads = if cfg!(any(target_os = "ios", target_os = "android")) {
-            2
-        } else {
-            4
-        };
         let session = Session::builder()
-            .and_then(|b| b.with_intra_threads((cores / 2).clamp(1, limit.clamp(1, max_threads))))
+            .and_then(|b| b.with_intra_threads(intra_threads(variant, cores, limit)))
             .and_then(|b| b.with_inter_threads(1))
             // 只在 Apple Silicon 桌面均衡档减少小算子唤醒。
             // 精细档长文在高负载下自旋会争用 CPU，和移动端一样休眠等待。
@@ -374,12 +385,14 @@ impl EntityModel for LocalModel {
             .collect())
     }
     fn predict(&self, input: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<Prediction>> {
-        scan(input, |part| {
-            if cancelled() {
-                Err(Error::Invalid)
-            } else {
+        self.batch_predictor()(input, cancelled)
+    }
+    fn batch_predictor(&self) -> veildraft_core::ner::BatchPredictor<'_> {
+        let mut cache = HashMap::new();
+        Box::new(move |input, cancelled| {
+            predict_windows(input, self.variant, cancelled, &mut cache, |part| {
                 self.infer(part)
-            }
+            })
         })
     }
     fn review(
@@ -392,9 +405,38 @@ impl EntityModel for LocalModel {
     }
 }
 
-fn scan(
-    input: &str,
+// 仅在一次复筛内借用原文。键是完整 UTF-8 窗口，缓存相对坐标，
+// 复用后仍按当前位置做边缘裁决、字形检查、跨窗合并。空结果也可复用。
+const MAX_WINDOWS: usize = 512;
+fn predict_windows<'a>(
+    input: &'a str,
+    variant: Variant,
+    cancelled: &dyn Fn() -> bool,
+    cache: &mut HashMap<&'a str, Vec<Prediction>>,
     mut infer: impl FnMut(&str) -> Result<Vec<Prediction>>,
+) -> Result<Vec<Prediction>> {
+    scan(input, |part| {
+        if cancelled() {
+            return Err(Error::Invalid);
+        }
+        if variant != Variant::Large || part.len() == input.len() {
+            return infer(part);
+        }
+        if let Some(saved) = cache.get(part) {
+            return Ok(saved.clone());
+        }
+        let result = infer(part)?;
+        if cache.len() == MAX_WINDOWS {
+            cache.clear();
+        }
+        cache.insert(part, result.clone());
+        Ok(result)
+    })
+}
+
+fn scan<'a>(
+    input: &'a str,
+    mut infer: impl FnMut(&'a str) -> Result<Vec<Prediction>>,
 ) -> Result<Vec<Prediction>> {
     // 窗口按字符移动，预测端点按全文字形校验。跨窗的组合字形不能在窗口内重新分段。
     let mut edges = grapheme_boundaries(input).peekable();
@@ -545,7 +587,16 @@ mod tests {
     #[test]
     fn ordinary_quality_phrases_are_not_person_hints() {
         for variant in [Variant::Lite, Variant::Large] {
-            for word in ["高质量", "高标准", "高水平"] {
+            for word in [
+                "高质量",
+                "高标准",
+                "高水平",
+                "高管团",
+                "高管团队",
+                "高新区",
+                "高 新区",
+                "经开区",
+            ] {
                 let raw = Prediction {
                     range: 0..word.len(),
                     label: "person",
@@ -604,6 +655,100 @@ mod tests {
             .is_err()
         );
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn explicit_limits_and_mobile_budgets_win() {
+        for n in [1, 2, 4, 8, 10, 12, 24] {
+            for variant in [Variant::Lite, Variant::Large] {
+                assert_eq!(intra_threads(variant, n, 1), 1);
+                assert!((1..=2).contains(&intra_threads(variant, n, 2)));
+                assert!(intra_threads(variant, n, 4) <= 4);
+            }
+            assert!(intra_threads(Variant::Lite, n, usize::MAX) <= 4);
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        assert_eq!(intra_threads(Variant::Large, 12, usize::MAX), 8);
+    }
+
+    #[test]
+    fn exact_window_reuse_rechecks_edges_and_cancellation() {
+        use std::cell::Cell;
+        let text = "甲".repeat(324);
+        let raw = |w: &str| {
+            Ok(vec![
+                Prediction {
+                    range: 0..3,
+                    label: "person",
+                    score: 0.98,
+                },
+                Prediction {
+                    range: 6..9,
+                    label: "org",
+                    score: 0.85,
+                },
+                Prediction {
+                    range: w.len() - 3..w.len(),
+                    label: "org",
+                    score: 0.99,
+                },
+            ])
+        };
+        let spans = |v: Vec<Prediction>| {
+            v.into_iter()
+                .map(|p| (p.range, p.label, p.score.to_bits()))
+                .collect::<Vec<_>>()
+        };
+        let count = Cell::new(0);
+        let run = |w: &str| {
+            count.set(count.get() + 1);
+            raw(w)
+        };
+        let actual =
+            predict_windows(&text, Variant::Large, &|| false, &mut HashMap::new(), run).unwrap();
+        assert_eq!(count.get(), 1);
+        assert_eq!(spans(actual), spans(scan(&text, raw).unwrap()));
+        let checks = Cell::new(0);
+        assert!(
+            predict_windows(
+                &text,
+                Variant::Large,
+                &|| {
+                    checks.set(checks.get() + 1);
+                    checks.get() == 2
+                },
+                &mut HashMap::new(),
+                run
+            )
+            .is_err()
+        );
+        assert_eq!(count.get(), 2);
+        assert_eq!(checks.get(), 2);
+        let mixed = format!("{}乙{}", "甲".repeat(124), "甲".repeat(199));
+        count.set(0);
+        let actual =
+            predict_windows(&mixed, Variant::Large, &|| false, &mut HashMap::new(), run).unwrap();
+        assert_eq!(count.get(), 2);
+        assert_eq!(spans(actual), spans(scan(&mixed, raw).unwrap()));
+    }
+
+    #[test]
+    fn shared_clauses_only_reuse_complete_windows_within_the_batch() {
+        let a = format!("{}甲", "内".repeat(WINDOW));
+        let b = format!("{}乙", "内".repeat(WINDOW));
+        let mut calls = 0;
+        let mut run = |_: &str| {
+            calls += 1;
+            Ok(vec![])
+        };
+        for _ in 0..2 {
+            let mut cache = HashMap::new();
+            for text in [&a, &b] {
+                predict_windows(text, Variant::Large, &|| false, &mut cache, &mut run).unwrap();
+            }
+            assert_eq!(cache.len(), 3);
+        }
+        assert_eq!(calls, 6);
     }
 
     proptest! {

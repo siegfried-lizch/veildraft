@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import json
 from model_assets import WIN, assets
+from release_paths import check_zip
 from hashlib import sha256
 from struct import unpack_from
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -59,6 +60,7 @@ with ZipFile(out, "w", ZIP_DEFLATED) as archive:
     for name, data in files.items():
         archive.writestr(name, data)
 with ZipFile(out) as archive:
+    check_zip(archive)
     if archive.namelist() != list(files) or any(archive.read(k) != v for k, v in files.items()):
         raise SystemExit("便携包内容校验失败")
 print(out)

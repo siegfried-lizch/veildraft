@@ -264,6 +264,11 @@ fn check_overlap(phrase: &str, rule: &str, model: &str, optional: bool) {
         ),
     )
     .unwrap();
+    if let Some(ranges) = plan.region_context(rule) {
+        let spans = ranges(&text);
+        assert_eq!(spans.len(), 2);
+        assert!(spans.into_iter().all(|r| &text[r] == rule));
+    }
     if !phrase.contains(char::is_control) {
         let terms = [rule, model].map(|word| view::Term {
             original: word.into(),

@@ -85,6 +85,8 @@ if [[ -n "${VEILDRAFT_NER_DIR:-}" ]]; then
     export VEILDRAFT_SIGNED_ORT_SHA256
   fi
 fi
+CARGO_ENCODED_RUSTFLAGS=$(python3 scripts/release_paths.py rustflags)
+export CARGO_ENCODED_RUSTFLAGS
 CI=true TAURI_CLI_NO_VERSION_CHECK=true npm --prefix apps/desktop run tauri -- build --ci --config '{"bundle":{"resources":{"../../../target/pdfium/mac/libpdfium.dylib":"libpdfium.dylib"}}}' --bundles app -- --locked --offline
 app=target/release/bundle/macos/VeilDraft.app
 resources="$app/Contents/Resources"
@@ -132,6 +134,7 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 [[ -x "$app/Contents/MacOS/veildraft" ]]
 
+python3 scripts/release_paths.py bundle "$app"
 zip="$tmp/VeilDraft-macOS.app.zip"
 dmg="$tmp/VeilDraft_${version}_$(uname -m).dmg"
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip"

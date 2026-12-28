@@ -263,7 +263,7 @@ fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
     let limit = state
         .mobile
         .as_ref()
-        .map_or(4, |m| if lock(&m.runtime).single_thread { 1 } else { 2 });
+        .map(|m| if lock(&m.runtime).single_thread { 1 } else { 2 });
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| {
             let current = || {
@@ -283,7 +283,12 @@ fn start(state: &AppState, mode: RecognitionMode, inventory: &Inventory) {
                 }
                 return Err(veildraft_core::Error::Invalid);
             }
-            veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &current)
+            match limit {
+                Some(limit) => {
+                    veildraft_ner::LocalModel::load_limited(&dir, variant, limit, &current)
+                }
+                None => veildraft_ner::LocalModel::load_until(&dir, variant, &current),
+            }
         });
         let mut status = lock(&slot);
         if matches!(&*status,Ner::Loading(_,t) if Arc::ptr_eq(t,&ticket)) {

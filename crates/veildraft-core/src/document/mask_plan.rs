@@ -182,22 +182,39 @@ impl MaskPlan {
         }
         Some(self.alternatives.get(t).unwrap_or(t).clone())
     }
+    // 与导出一致，先分离已确认的模型词，再查登记词，避免短模型词遮住长地名。
+    pub(super) fn term_index(&self, selected: impl Fn(&str) -> bool) -> crate::ner::DetectionIndex {
+        let mut index = crate::ner::DetectionIndex::for_regions(&self.project, selected);
+        let models = self.selected_model_words(&Options::default());
+        if !models.is_empty() {
+            index.separate_model_words(&models);
+        }
+        index
+    }
+    /// 可能撞公共全称的简称也按最终登记的命中回投，不能仅按字面计数。
+    pub fn term_context(&self, word: &str) -> Option<impl Fn(&str) -> Vec<Range<usize>>> {
+        let (e, a) = self.find(word)?;
+        if e.kind != Kind::Region && !crate::ner::protect::eligible(e, a, self.project.rules()) {
+            return None;
+        }
+        let key = normalized(word);
+        let index = self.term_index(|w| w == key || self.selected(w));
+        Some(move |text: &str| {
+            index
+                .registered_hits(text)
+                .into_iter()
+                .filter(|h| normalized(&text[h.start..h.end]) == key)
+                .map(|h| h.start..h.end)
+                .collect()
+        })
+    }
     /// 地区上下文按实际可替换位置取样，不展示完整公司、保留机构或证券内的子串。
     pub fn region_context(&self, word: &str) -> Option<impl Fn(&str) -> Vec<Range<usize>>> {
         let (e, _) = self.find(word)?;
         if e.kind != Kind::Region {
             return None;
         }
-        let index = crate::ner::DetectionIndex::new(&self.project);
-        let key = normalized(word);
-        Some(move |text: &str| {
-            index
-                .registered_hits(text)
-                .into_iter()
-                .filter(|h| h.kind == "region" && normalized(&text[h.start..h.end]) == key)
-                .map(|h| h.start..h.end)
-                .collect()
-        })
+        self.term_context(word)
     }
     pub fn selected(&self, word: &str) -> bool {
         self.choices

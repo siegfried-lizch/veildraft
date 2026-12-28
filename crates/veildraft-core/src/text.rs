@@ -83,17 +83,39 @@ fn text(data: &[u8]) -> Result<&str> {
 
 impl Project {
     pub fn check_residue(&self, data: &[u8]) -> Result<()> {
-        let input = normalized(text(data)?);
-        for a in self
-            .entities()
-            .iter()
-            .filter(|e| e.active)
-            .flat_map(|e| &e.aliases)
-        {
-            if a.tag.is_some()
-                && !self.rules().allowed(&a.original)
-                && input.contains(&normalized(&a.original))
-            {
+        let raw = text(data)?;
+        let input = normalized(raw);
+        let mut protected = None;
+        let mut areas = None;
+        for e in self.entities().iter().filter(|e| e.active) {
+            for a in &e.aliases {
+                if a.tag.is_none() || self.rules().allowed(&a.original) {
+                    continue;
+                }
+                let key = normalized(&a.original);
+                if !input.contains(&key) {
+                    continue;
+                }
+                let exemptions = if crate::ner::protect::eligible(e, a, self.rules()) {
+                    Some(
+                        protected
+                            .get_or_insert_with(|| crate::document::prefix_ranges(raw, &input)),
+                    )
+                } else if e.kind == crate::model::Kind::Region && !self.rules().blocked(&a.original)
+                {
+                    Some(areas.get_or_insert_with(|| crate::document::region_ranges(raw, &input)))
+                } else {
+                    None
+                };
+                if let Some(ranges) = exemptions
+                    && input.match_indices(&key).all(|(at, _)| {
+                        ranges
+                            .get(ranges.partition_point(|r| r.end <= at))
+                            .is_some_and(|r| r.start <= at && at + key.len() <= r.end)
+                    })
+                {
+                    continue;
+                }
                 return Err(if a.confirmed {
                     Error::Residue
                 } else {

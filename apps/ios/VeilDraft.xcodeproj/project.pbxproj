@@ -644,6 +644,21 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-ffile-prefix-map=$(HOME)=/build/user",
+					"-ffile-prefix-map=$(SRCROOT)=/build/src",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-enable-upcoming-feature",
+					ConciseMagicFile,
+					"-file-prefix-map",
+					"$(HOME)=/build/user",
+					"-file-prefix-map",
+					"$(SRCROOT)=/build/src",
+				);
+				STRIP_INSTALLED_PRODUCT = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;

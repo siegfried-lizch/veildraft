@@ -3,6 +3,7 @@ mod address;
 mod definitions;
 mod names;
 pub use names::is_surname_title;
+pub(crate) mod protect;
 mod region;
 mod rescreen;
 pub use rescreen::{prefer_strong_people, refine_batch};
@@ -147,13 +148,31 @@ impl Detection {
 }
 
 /// 人名规则与本地提示共享。单独出现的业务常用词不足以证明人物身份。
+pub fn ambiguous_field(word: &str) -> bool {
+    matches!(
+        word,
+        "高管团"
+            | "高管团队"
+            | "高管层"
+            | "高新区"
+            | "高新园区"
+            | "经开区"
+            | "开发区"
+            | "自贸区"
+            | "管委会"
+            | "高质量"
+            | "高标准"
+            | "高水平"
+    )
+}
+
 pub fn common_term(word: &str) -> bool {
     static TERMS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
         include_str!("ner/common_terms.txt")
             .split_whitespace()
             .collect()
     });
-    TERMS.contains(word)
+    ambiguous_field(word) || TERMS.contains(word)
 }
 
 pub const GLINER_MODEL: &str = "gliner_multi-v2.1";
@@ -172,7 +191,14 @@ pub struct ReviewHint {
     pub conflict: bool,
 }
 
+/// 只在一次复筛中借用各段原文。释放后不在会话或下一批中保留预测。
+pub type BatchPredictor<'a> =
+    Box<dyn FnMut(&'a str, &dyn Fn() -> bool) -> Result<Vec<Prediction>> + 'a>;
+
 pub trait EntityModel {
+    fn batch_predictor(&self) -> BatchPredictor<'_> {
+        Box::new(|input, cancelled| self.predict(input, cancelled))
+    }
     fn suggest(&self, input: &str) -> Result<Vec<Suggestion>>;
     fn predict(&self, input: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<Prediction>> {
         Ok(self
@@ -349,7 +375,9 @@ impl Dictionary {
             }
             for a in &e.aliases {
                 if a.tag.is_some() && !p.rules().allowed(&a.original) {
-                    let kind = if a.form == Form::Full || e.kind == Kind::Region {
+                    let kind = if a.form == Form::Full
+                        || matches!(e.kind, Kind::Region | Kind::Sensitive)
+                    {
                         category(e.kind)
                     } else {
                         "alias"
@@ -496,7 +524,7 @@ fn analyze(
     input: &str,
     rules: &GlobalRules,
     dictionary: &Dictionary,
-    replacement_regions: Option<&Dictionary>,
+    replacement_regions: Option<(&Dictionary, &[usize])>,
     column: Option<security::Column>,
 ) -> Detection {
     let map = Projection::new(input);
@@ -504,7 +532,7 @@ fn analyze(
     let detect = replacement_regions.is_none();
     let compact = ((detect
         || !dictionary.entries.is_empty()
-        || replacement_regions.is_some_and(|d| !d.entries.is_empty()))
+        || replacement_regions.is_some_and(|(d, _)| !d.entries.is_empty()))
         && text.contains(crate::model::ignored))
     .then(|| Compact::new(text));
     let mut candidates = vec![];
@@ -606,23 +634,25 @@ fn analyze(
         .map(|m| Hit::new(m.range(), "literal"))
         .collect();
     hits.extend(dictionary.search(text, compact.as_ref()));
-    if let Some(regions) = replacement_regions {
+    if let Some((regions, breaks)) = replacement_regions {
         hits.retain(|h| h.kind != "region");
         let mut matches = regions.search(text, compact.as_ref());
         if matches.iter().any(|h| h.kind == "region") {
             // 地区由用户明确选定后按字面匹配。保留项只保护区间，不参与替换；
             // 其他已登记的实体仍由 longest 优先裁决。
             let mut protected = vec![false; text.len()];
-            let mut guards = names::organizations(text, compact.as_ref());
-            guards.retain(|h| h.kind == "public");
-            security::scan(text, &mut guards);
+            let guards = protect::region_guards(&map, compact.as_ref(), breaks);
             for h in guards
                 .iter()
                 .chain(matches.iter().filter(|h| h.kind == "kept"))
             {
                 protected[h.start..h.end].fill(true);
             }
-            matches.retain(|h| h.kind == "region" && !protected[h.start..h.end].contains(&true));
+            matches.retain(|h| {
+                h.kind == "region"
+                    && (!protected[h.start..h.end].contains(&true)
+                        || rules.blocked(&text[h.start..h.end]))
+            });
             hits.extend(matches);
         }
     }
@@ -635,6 +665,24 @@ fn analyze(
                 .is_err()
         });
         hits.extend(Dictionary::compile(words).search(text, compact.as_ref()));
+    }
+    // 直接按原文判定，绝不把去空白后的字段拼接当作完整公共名称。
+    if hits
+        .iter()
+        .any(|h| matches!(h.kind, "org" | "alias" | "identifier"))
+    {
+        let breaks = replacement_regions.map_or(&[][..], |(_, breaks)| breaks);
+        let prefixes: BTreeSet<_> = protect::prefixes(input, breaks)
+            .map(|r| (r.start, r.end))
+            .collect();
+        if !prefixes.is_empty() {
+            hits.retain(|h| {
+                let position = map.original(h.start).zip(map.original(h.end));
+                !matches!(h.kind, "org" | "alias" | "identifier")
+                    || position.is_none_or(|key| !prefixes.contains(&key))
+                    || rules.blocked(&text[h.start..h.end])
+            });
+        }
     }
     let mut rule_orgs = BTreeSet::new();
     let mut projected_weak = BTreeSet::new();
@@ -672,6 +720,9 @@ pub(crate) struct DetectionIndex {
 
 impl DetectionIndex {
     pub(crate) fn new(project: &Project) -> Self {
+        Self::for_regions(project, |_| true)
+    }
+    pub(crate) fn for_regions(project: &Project, selected: impl Fn(&str) -> bool) -> Self {
         let mut regions = BTreeMap::new();
         let mut kept_regions = BTreeSet::new();
         for alias in project
@@ -682,7 +733,9 @@ impl DetectionIndex {
             .filter(|a| a.tag.is_some())
         {
             let key = normalized(&alias.original);
-            if project.rules().allowed(&alias.original) {
+            if project.rules().allowed(&alias.original)
+                || !selected(&key) && !project.rules().blocked(&key)
+            {
                 kept_regions.insert(key);
             } else {
                 regions.insert(key, ("region", false));
@@ -724,11 +777,14 @@ impl DetectionIndex {
         result
     }
     pub(crate) fn registered_hits(&self, input: &str) -> Vec<Hit> {
+        self.registered_in(input, &[])
+    }
+    pub(crate) fn registered_in(&self, input: &str, breaks: &[usize]) -> Vec<Hit> {
         analyze(
             input,
             &self.rules,
             &self.dictionary,
-            Some(&self.regions),
+            Some((&self.regions, breaks)),
             None,
         )
         .hits

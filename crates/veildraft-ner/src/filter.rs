@@ -24,6 +24,7 @@ fn person(word: &str, right: &str, score: f32, extend: bool) -> bool {
         || !s.chars().all(|c| matches!(c, '㐀'..='鿿' | '·'))
         || STATUS.is_match(&s)
         || TERMS.contains(s.as_str())
+        || veildraft_core::ner::ambiguous_field(&s)
         || s.contains('某')
         || s.starts_with([
             '各', '该', '本', '其', '由', '被', '将', '及', '与', '在', '对', '为', '因', '请',

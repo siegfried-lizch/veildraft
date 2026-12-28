@@ -651,6 +651,9 @@ fn unwrapped(text: &str) -> Vec<Hit> {
         {
             continue;
         }
+        if suffix.ends_with("交易所") && super::protect::object_of_trade(tail) {
+            continue;
+        }
         let branch = if suffix.ends_with("公司")
             || suffix.ends_with("交易所")
             || suffix.contains("事务所")
@@ -975,17 +978,7 @@ pub(super) fn people(text: &str, hits: &mut Vec<Hit>) -> Vec<Hit> {
             && !ANCHOR.is_match(word)
             && !public_alias(word)
             && !super::region::inside_place(word, 0)
-            && !matches!(
-                word,
-                "高质量"
-                    | "高水平"
-                    | "高标准"
-                    | "高管层"
-                    | "自然人"
-                    | "合伙人"
-                    | "无变化"
-                    | "不适用"
-            )
+            && !matches!(word, "自然人" | "合伙人" | "无变化" | "不适用")
         {
             // 实际控制人也可能是机构，裸字段只提供核对提示。
             let mut hit = Hit::new(m.range(), "person");

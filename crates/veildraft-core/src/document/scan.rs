@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Batch;
+use crate::{model::Batch, ner::protect};
 use aho_corasick::AhoCorasick;
 
 #[derive(Debug, Clone)]
@@ -13,14 +13,68 @@ pub struct Leak {
     pub snippet: String,
     pub candidate: Option<crate::model::Kind>,
 }
-/// 地区只豁免实际公共机构内部的区间。其他相同词及隐藏部件仍逐条查。
-fn public_spans(s: &str) -> Vec<Range<usize>> {
-    crate::ner::recognize(s)
-        .into_iter()
-        .filter(|h| h.kind == "public")
-        .map(|h| h.start..h.end)
-        .collect()
+
+// XML 的原始字节、单个文字节点、跨 run 拼接和逻辑段落会重复查到同一处。
+// 只接受实际可读块给出的区间，未映射部件、属性、注释和公式没有凭证。
+#[derive(Default)]
+struct PartProof {
+    archive: bool,
+    raw_nodes: Vec<Range<usize>>,
+    prefixes: Fragments,
+    regions: Fragments,
 }
+#[derive(Default)]
+struct Fragments(BTreeMap<usize, Vec<Range<usize>>>);
+impl Fragments {
+    fn record(&mut self, span: &office::Span, ranges: impl IntoIterator<Item = Range<usize>>) {
+        for range in ranges {
+            let at = span.nodes.partition_point(|(r, _)| r.end <= range.start);
+            for (r, node) in span.nodes[at..]
+                .iter()
+                .take_while(|(r, _)| r.start < range.end)
+            {
+                if !r.is_empty() {
+                    self.0
+                        .entry(node.start)
+                        .or_default()
+                        .push(range.start.saturating_sub(r.start)..range.end.min(r.end) - r.start);
+                }
+            }
+        }
+    }
+    fn get(&self, pos: usize) -> &[Range<usize>] {
+        self.0.get(&pos).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+fn verified_ranges(raw: &str, normalized: &str, proof: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut ranges = normalized_ranges(raw, normalized, proof);
+    // XML 格式缩进归一化后，合并相邻的同一命中片段。
+    ranges.dedup_by(|next, prev| {
+        if prev.end == next.start {
+            prev.end = next.end;
+            true
+        } else {
+            false
+        }
+    });
+    ranges
+}
+fn covered(ranges: &[Range<usize>], r: Range<usize>) -> bool {
+    ranges
+        .get(ranges.partition_point(|p| p.end <= r.start))
+        .is_some_and(|p| p.start <= r.start && r.end <= p.end)
+}
+pub(crate) fn region_ranges(raw: &str, normalized: &str) -> Vec<Range<usize>> {
+    normalized_ranges(raw, normalized, &protect::regional_ranges(raw, &[]))
+}
+pub(crate) fn prefix_ranges(raw: &str, normalized: &str) -> Vec<Range<usize>> {
+    normalized_ranges(
+        raw,
+        normalized,
+        &protect::prefixes(raw, &[]).collect::<Vec<_>>(),
+    )
+}
+
 fn context(s: &str, r: Range<usize>) -> String {
     let a = s[..r.start]
         .char_indices()
@@ -39,6 +93,7 @@ struct Gate {
     raw_ids: Vec<usize>,
     items: Vec<(String, Option<Id>, String)>,
     regions: BTreeSet<usize>,
+    prefixes: BTreeSet<usize>,
     numbers: BTreeSet<usize>,
     bare: BTreeSet<usize>,
     hits: Vec<Leak>,
@@ -87,16 +142,20 @@ impl Gate {
         let mut raw = vec![];
         let mut raw_ids = vec![];
         let mut regions = BTreeSet::new();
+        let mut prefixes = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         let mut bare = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let mut add = |word: &str, tag: String, id: Option<Id>, region: bool| {
+        let mut add = |word: &str, tag: String, id: Option<Id>, region: bool, prefix: bool| {
             let value = normalized(word);
             if value.is_empty() || !seen.insert((value.clone(), id)) {
                 return;
             }
             let i = items.len();
             items.push((tag, id, word.to_owned()));
+            if prefix {
+                prefixes.insert(i);
+            }
             if region {
                 regions.insert(i);
             }
@@ -138,12 +197,13 @@ impl Gate {
                         Some(e.id),
                         e.kind == crate::model::Kind::Region
                             && !project.rules().blocked(&a.original),
+                        protect::eligible(e, a, project.rules()),
                     );
                 }
             }
         }
         for n in batches.iter().flat_map(|b| &b.indicators) {
-            add(&n.original, n.exported.clone(), None, false);
+            add(&n.original, n.exported.clone(), None, false, false);
         }
         for a in batches.iter().flat_map(|b| &b.amounts) {
             if a.mode != AmountMode::Pass && a.original != a.exported {
@@ -156,6 +216,7 @@ impl Gate {
                     },
                     None,
                     false,
+                    false,
                 );
             }
         }
@@ -167,6 +228,7 @@ impl Gate {
             words: AhoCorasick::new(patterns).map_err(|_| Error::Document)?,
             raw_ids,
             regions,
+            prefixes,
             items,
             numbers,
             bare,
@@ -185,93 +247,182 @@ impl Gate {
         numbers: NumberContext<'_>,
         ranges: &[Range<usize>],
     ) -> Result<()> {
+        self.part_verified(path, data, decoded, numbers, ranges, PartProof::default())
+    }
+    fn part_verified(
+        &mut self,
+        path: &str,
+        data: &[u8],
+        decoded: Option<&str>,
+        numbers: NumberContext<'_>,
+        ranges: &[Range<usize>],
+        mut proof: PartProof,
+    ) -> Result<()> {
         let mut counts = BTreeMap::<usize, usize>::new();
         let mut snippets = BTreeMap::new();
+        proof.raw_nodes.sort_unstable_by_key(|r| r.start);
+        proof.raw_nodes.dedup();
+        let archive_payload = proof.archive && !self.prefixes.is_empty();
+        // ZIP 成员（包括内嵌工作簿）各自解包检查。容器的文件名、额外数据、
+        // 注释和二进制成员绝不继承正文的公共名称豁免。
+        let mut payloads = vec![];
+        if archive_payload {
+            let mut z =
+                zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| Error::Document)?;
+            for i in 0..z.len() {
+                let f = z.by_index_raw(i).map_err(|_| Error::Document)?;
+                let start = f.data_start().ok_or(Error::Document)? as usize;
+                payloads.push(
+                    start
+                        ..start
+                            .checked_add(f.compressed_size() as usize)
+                            .ok_or(Error::Document)?,
+                );
+            }
+            payloads.sort_unstable_by_key(|r| r.start);
+        }
         for m in self.raw.find_overlapping_iter(data) {
             let id = self.raw_ids[m.pattern().as_usize()];
+            if self.prefixes.contains(&id)
+                && (decoded.is_some()
+                    || covered(&payloads, m.range())
+                    || (covered(&proof.raw_nodes, m.range())
+                        && data[m.range()] == *normalized(&self.items[id].2).as_bytes()))
+            {
+                continue;
+            }
             // 可读 XML 和正文中的地区用解码后的区间核对。二进制内的命中仍拦截。
             if self.regions.contains(&id)
-                && (office::xml_part(path) || decoded.is_some() || path == "ZIP")
+                && (office::xml_part(path) || decoded.is_some() || proof.archive)
             {
                 continue;
             }
             *counts.entry(id).or_default() += 1;
         }
-        let mut search =
-            |raw: &str, values: bool, region_text: bool, bare: bool, spans: &[Range<usize>]| {
-                let s = normalized(raw);
-                let scaled = normalized_ranges(raw, &s, spans);
-                let mut protected = None;
-                let mut tokens = crate::ner::PLACEHOLDER.find_iter(&s).peekable();
-                let mut local = BTreeMap::new();
-                for m in self.words.find_overlapping_iter(&s) {
-                    let id = m.pattern().as_usize();
-                    while tokens.peek().is_some_and(|t| t.end() <= m.start()) {
-                        tokens.next();
-                    }
-                    if self.numbers.contains(&id)
-                        && (!values
-                            || (!bare && self.bare.contains(&id))
-                            || tokens
-                                .peek()
-                                .is_some_and(|t| t.start() <= m.start() && m.end() <= t.end())
-                            || scaled
-                                .get(scaled.partition_point(|r| r.end <= m.start()))
-                                .is_some_and(|r| r.start <= m.start() && m.end() <= r.end)
-                            || numeric_substring(&s, m.range()))
-                    {
+        let mut search = |raw: &str,
+                          values: bool,
+                          regions: Option<&[Range<usize>]>,
+                          bare: bool,
+                          spans: &[Range<usize>],
+                          prefixes: Option<&[Range<usize>]>| {
+            let s = normalized(raw);
+            let scaled = normalized_ranges(raw, &s, spans);
+            let mut protected = None;
+            let mut verified = None;
+            let mut tokens = crate::ner::PLACEHOLDER.find_iter(&s).peekable();
+            let mut local = BTreeMap::new();
+            for m in self.words.find_overlapping_iter(&s) {
+                let id = m.pattern().as_usize();
+                while tokens.peek().is_some_and(|t| t.end() <= m.start()) {
+                    tokens.next();
+                }
+                if self.numbers.contains(&id)
+                    && (!values
+                        || (!bare && self.bare.contains(&id))
+                        || tokens
+                            .peek()
+                            .is_some_and(|t| t.start() <= m.start() && m.end() <= t.end())
+                        || scaled
+                            .get(scaled.partition_point(|r| r.end <= m.start()))
+                            .is_some_and(|r| r.start <= m.start() && m.end() <= r.end)
+                        || numeric_substring(&s, m.range()))
+                {
+                    continue;
+                }
+                if self.prefixes.contains(&id) {
+                    let Some(proof) = prefixes else { continue };
+                    let allowed = verified.get_or_insert_with(|| verified_ranges(raw, &s, proof));
+                    if covered(allowed, m.range()) {
                         continue;
                     }
-                    if self.regions.contains(&id)
-                        && (!region_text
-                            || protected
-                                .get_or_insert_with(|| public_spans(&s))
-                                .iter()
-                                .any(|r| r.start <= m.start() && r.end >= m.end()))
-                    {
+                }
+                if self.regions.contains(&id) {
+                    let Some(proof) = regions else { continue };
+                    let allowed = protected.get_or_insert_with(|| verified_ranges(raw, &s, proof));
+                    if covered(allowed, m.range()) {
                         continue;
                     }
-                    snippets.entry(id).or_insert_with(|| context(&s, m.range()));
-                    *local.entry(id).or_insert(0usize) += 1;
                 }
-                for (id, n) in local {
-                    let v = counts.entry(id).or_default();
-                    *v = (*v).max(n);
-                }
-            };
-        if path == "ZIP" && (!self.regions.is_empty() || !self.numbers.is_empty()) {
+                snippets.entry(id).or_insert_with(|| context(&s, m.range()));
+                *local.entry(id).or_insert(0usize) += 1;
+            }
+            for (id, n) in local {
+                let v = counts.entry(id).or_default();
+                *v = (*v).max(n);
+            }
+        };
+        if proof.archive
+            && (!self.regions.is_empty() || !self.numbers.is_empty() || !self.prefixes.is_empty())
+        {
             let archive =
                 zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| Error::Document)?;
             search(
                 &String::from_utf8_lossy(archive.comment()),
                 true,
-                true,
+                Some(&[]),
                 true,
                 &[],
+                Some(&[]),
             );
         }
         if let Some(text) = decoded {
+            let keep = if self.prefixes.is_empty() {
+                vec![]
+            } else {
+                protect::prefixes(text, &[]).collect()
+            };
+            let areas = if self.regions.is_empty() {
+                vec![]
+            } else {
+                protect::regional_ranges(text, &[])
+            };
             search(
                 text,
                 true,
-                true,
+                Some(&areas),
                 !matches!(numbers, NumberContext::NonMonetary),
                 ranges,
+                Some(&keep),
             )
         }
         if decoded.is_none() && (office::xml_part(path) || data.starts_with(b"<")) {
             let xml = std::str::from_utf8(data).map_err(|_| Error::Document)?;
             let doc = office::parse(xml)?;
-            // 首个摘要优先取跨 run 的可读正文。节点、属性、注释和原始字节仍逐一核查。
-            let joined: String = doc
-                .descendants()
-                .filter(|n| n.is_text())
-                .filter_map(|n| n.text())
-                .collect();
-            search(&joined, false, true, false, &[]);
+            // 先按跨 run 的可读正文取摘要，保留各节点已经核实的公共名称和地区范围。
+            let mut joined = String::new();
+            let mut joined_proof = vec![];
+            let mut joined_regions = vec![];
+            for n in doc.descendants().filter(|n| n.is_text()) {
+                let offset = joined.len();
+                let start = n.range().start;
+                joined_regions.extend(
+                    proof
+                        .regions
+                        .get(start)
+                        .iter()
+                        .map(|r| offset + r.start..offset + r.end),
+                );
+                joined_proof.extend(
+                    proof
+                        .prefixes
+                        .get(start)
+                        .iter()
+                        .map(|r| offset + r.start..offset + r.end),
+                );
+                joined.push_str(n.text().unwrap_or(""));
+            }
+            search(
+                &joined,
+                false,
+                Some(&joined_regions),
+                false,
+                &[],
+                Some(&joined_proof),
+            );
             for n in doc.descendants() {
                 if n.is_text() || n.is_comment() {
                     let s = n.text().unwrap_or("");
+                    let allowed = proof.prefixes.get(n.range().start);
                     let formula = n.parent().is_some_and(|p| p.tag_name().name() == "f");
                     if formula {
                         // 行列坐标并非数值常量，不能把 $B$3 当作金额 3。
@@ -279,7 +430,14 @@ impl Gate {
                             std::sync::LazyLock::new(|| {
                                 regex::Regex::new(r"(?i)\$?[a-z]{1,3}\$?[0-9]+").unwrap()
                             });
-                        search(&CELL.replace_all(s, "#"), true, true, true, &[]);
+                        search(
+                            &CELL.replace_all(s, "#"),
+                            true,
+                            Some(&[]),
+                            true,
+                            &[],
+                            Some(&[]),
+                        );
                     } else {
                         let value = n.parent().is_none_or(|p| {
                             p.tag_name().name() != "v"
@@ -312,9 +470,23 @@ impl Gate {
                                     regex::Regex::new(r#"\\#\s*(?:"[0#.,%+\- ;]+"|[0#.,%+\-]+)"#)
                                         .unwrap()
                                 });
-                            search(&PICTURE.replace_all(s, "#"), value, true, true, &[]);
+                            search(
+                                &PICTURE.replace_all(s, "#"),
+                                value,
+                                Some(&[]),
+                                true,
+                                &[],
+                                Some(&[]),
+                            );
                         } else {
-                            search(s, value && !word_text, n.is_comment(), !excluded, spans)
+                            search(
+                                s,
+                                value && !word_text,
+                                n.is_comment().then_some(&[]),
+                                !excluded,
+                                spans,
+                                Some(allowed),
+                            )
                         }
                     }
                 }
@@ -340,14 +512,16 @@ impl Gate {
                     search(
                         a.value(),
                         value || a.name() == "instr" || path.starts_with("docprops/"),
-                        true,
+                        Some(&[]),
                         true,
                         &[],
+                        Some(&[]),
                     );
                 }
             }
         }
-        search(path, false, true, false, &[]);
+        // 仍逐一核对文件名、原始字节及压缩区间外的容器信息。
+        search(path, false, Some(&[]), false, &[], Some(&[]));
         search(
             &String::from_utf8_lossy(data),
             decoded.is_none()
@@ -355,10 +529,38 @@ impl Gate {
                 && !matches!(path, "ZIP" | "PDF")
                 && !office::image(path)
                 && std::str::from_utf8(data).is_ok(),
-            false,
+            None,
             true,
             &[],
+            if archive_payload || decoded.is_some() {
+                None
+            } else {
+                Some(&proof.raw_nodes)
+            },
         );
+        if archive_payload {
+            // 对压缩区间以外的容器信息也做去空白匹配。字面量仍由上方原始字节检查兜底。
+            let mut cursor = 0;
+            for (i, next) in payloads
+                .iter()
+                .map(|r| r.start)
+                .chain([data.len()])
+                .enumerate()
+            {
+                let bytes = data.get(cursor..next).ok_or(Error::Document)?;
+                search(
+                    &String::from_utf8_lossy(bytes),
+                    false,
+                    None,
+                    false,
+                    &[],
+                    Some(&[]),
+                );
+                if let Some(r) = payloads.get(i) {
+                    cursor = r.end;
+                }
+            }
+        }
         for (i, count) in counts {
             let (tag, entity, original) = &self.items[i];
             self.hits.push(Leak {
@@ -406,9 +608,12 @@ fn normalized_ranges(text: &str, key: &str, ranges: &[Range<usize>]) -> Vec<Rang
     let mut joined = String::new();
     let mut cursor = 0;
     for r in ranges {
-        joined.push_str(&normalized(&text[cursor..r.start]));
+        let (Some(gap), Some(part)) = (text.get(cursor..r.start), text.get(r.clone())) else {
+            return vec![];
+        };
+        joined.push_str(&normalized(gap));
         let start = joined.len();
-        joined.push_str(&normalized(&text[r.clone()]));
+        joined.push_str(&normalized(part));
         result.push(start..joined.len());
         cursor = r.end;
     }
@@ -516,8 +721,35 @@ pub(super) fn check(
                     }
                 }
             }
+            let mut proofs = BTreeMap::<&str, PartProof>::new();
+            if let Some(g) = &gate
+                && (!g.prefixes.is_empty() || !g.regions.is_empty())
+            {
+                for b in view.office.own_blocks(&view.blocks) {
+                    let Some(span) = &b.xml else { continue };
+                    let proof = proofs.entry(&span.path).or_default();
+                    if !g.prefixes.is_empty() {
+                        proof
+                            .prefixes
+                            .record(span, protect::prefixes(&b.text, &span.breaks));
+                        proof.raw_nodes.extend(
+                            span.nodes
+                                .iter()
+                                .filter(|(_, node)| !proof.prefixes.get(node.start).is_empty())
+                                .map(|(_, node)| node.clone()),
+                        );
+                    }
+                    if !g.regions.is_empty() {
+                        proof
+                            .regions
+                            .record(span, protect::regional_ranges(&b.text, &span.breaks));
+                    }
+                }
+            }
             let mut invalid = None;
             for (path, bytes) in parts {
+                let nested =
+                    matches!(format, Format::Pptx | Format::Docx) && office::workbook(&path);
                 if let Some(g) = &mut gate {
                     // 结构检查看规范路径，残留同时看原始拼写和解码后保留大小写的路径。
                     let name = &physical[&path];
@@ -533,12 +765,14 @@ pub(super) fn check(
                             scaled: nodes.get(&path),
                         }
                     };
-                    g.part_numbers(&decoded, &bytes, None, context, &[])?;
+                    let mut proof = proofs.remove(path.as_str()).unwrap_or_default();
+                    proof.archive = nested;
+                    g.part_verified(&decoded, &bytes, None, context, &[], proof)?;
                     if *name != decoded {
                         g.part(name, &[], Some(""))?;
                     }
                 }
-                if matches!(format, Format::Pptx | Format::Docx) && office::workbook(&path) {
+                if nested {
                     for mut hit in check(project, Format::Xlsx, &bytes, batch, public, None, None)?
                     {
                         hit.part = format!("{path}/{}", hit.part);
@@ -606,7 +840,17 @@ pub(super) fn check(
                 }
             }
             if let Some(g) = &mut gate {
-                g.part("ZIP", data, None)?
+                g.part_verified(
+                    "ZIP",
+                    data,
+                    None,
+                    NumberContext::Normal,
+                    &[],
+                    PartProof {
+                        archive: true,
+                        ..Default::default()
+                    },
+                )?
             }
             if let Some(error) = invalid
                 && gate.as_ref().is_none_or(|g| g.hits.is_empty())

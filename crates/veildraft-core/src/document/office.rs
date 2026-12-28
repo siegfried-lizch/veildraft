@@ -188,7 +188,8 @@ pub(super) struct Package {
 #[derive(Clone)]
 pub(super) struct Span {
     pub(super) path: String,
-    nodes: Vec<(Range<usize>, Range<usize>)>,
+    pub(super) nodes: Vec<(Range<usize>, Range<usize>)>,
+    pub(super) breaks: Vec<usize>,
     cell: Option<Edit>,
     as_number: Option<(Range<usize>, String)>,
     conflicting_refs: bool,
@@ -293,14 +294,20 @@ impl Package {
         }
     }
 
-    pub fn write(&self, data: &[u8], blocks: &[Block]) -> Result<Vec<u8>> {
-        let mut edits: BTreeMap<&str, Vec<Edit>> = BTreeMap::new();
-        for b in blocks[..self
+    // 嵌套工作簿独立解包检查，内部 XML 字节偏移不能投到外层同名部件。
+    pub(super) fn own_blocks<'a>(&self, blocks: &'a [Block]) -> &'a [Block] {
+        &blocks[..self
             .nested
             .values()
             .map(|(r, _)| r.start)
             .min()
             .unwrap_or(blocks.len())]
+    }
+
+    pub fn write(&self, data: &[u8], blocks: &[Block]) -> Result<Vec<u8>> {
+        let mut edits: BTreeMap<&str, Vec<Edit>> = BTreeMap::new();
+        for b in self
+            .own_blocks(blocks)
             .iter()
             .filter(|b| !b.edits.is_empty())
         {
@@ -914,10 +921,37 @@ fn sanitize(
     sorted(xml, edits)
 }
 
+// 只有连续排版 run 能为「公共全称」作证。保留原有读取范围，包括
+// 公式、兼容分支和扩展文字；断点只限制豁免，不截断常规识别和替换。
+fn consecutive(a: Node<'_, '_>, b: Node<'_, '_>) -> bool {
+    if local(a) != "t" || local(b) != "t" || a.tag_name().namespace() != b.tag_name().namespace() {
+        return false;
+    }
+    if a.next_sibling_element() == Some(b) {
+        return true;
+    }
+    let (Some(left), Some(right)) = (a.parent_element(), b.parent_element()) else {
+        return false;
+    };
+    local(left) == "r"
+        && local(right) == "r"
+        && left.next_sibling_element() == Some(right)
+        && a.next_sibling_element().is_none()
+        && b.prev_siblings()
+            .skip(1)
+            .filter(Node::is_element)
+            .all(|n| local(n) == "rPr")
+}
 fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
     let mut text = String::new();
     let mut spans = vec![];
+    let mut breaks = vec![];
+    let mut previous = None;
     for node in nodes {
+        if previous.is_some_and(|old| !consecutive(old, node)) {
+            breaks.push(text.len());
+        }
+        previous = Some(node);
         if local(node) == "noBreakHyphen" {
             let start = text.len();
             text.push('\u{2011}');
@@ -936,6 +970,7 @@ fn text_block(path: &str, location: String, nodes: Vec<Node<'_, '_>>) -> Block {
         xml: Some(Span {
             path: path.into(),
             nodes: spans,
+            breaks,
             cell: None,
             as_number: None,
             conflicting_refs: false,
@@ -1051,6 +1086,8 @@ fn groups(
                 {
                     let offset = prev.text.len();
                     prev.text.push_str(&block.text);
+                    old.breaks.push(offset);
+                    old.breaks.extend(new.breaks.iter().map(|b| b + offset));
                     old.nodes.extend(
                         new.nodes
                             .drain(..)
