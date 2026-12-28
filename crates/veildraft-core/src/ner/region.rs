@@ -223,7 +223,7 @@ pub(super) fn scan(text: &str, hits: &mut Vec<Hit>) {
 pub(super) fn institutions(text: &str) -> Vec<Hit> {
     static LANDMARK: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            "^(?:[东西南北]?(?:路|街|道|巷|弄|大街|大道)|城|站|胡同|广场|地铁站|公交站|小区|园区|片区|社区)",
+            r"^\s*(?:[东西南北中前后内外环支新老一二三四五六七八九十0-9]{0,3}(?:路|街|道|巷|弄|桥|村|大街|大道)|城|站|胡同|广场|地铁站|公交站|小区|园区|片区|社区)",
         )
     });
     static END: LazyLock<Regex> = LazyLock::new(|| {
