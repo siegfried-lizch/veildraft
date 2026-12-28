@@ -73,6 +73,61 @@ class ReleasePathTests(unittest.TestCase):
                     self.assertNotIn("demo", str(result.exception))
         paths.check_stream(BytesIO(b"/build/user/main.rs"), "clean")
 
+    def test_upstream_paths_are_exact_and_independent_of_read_boundaries(self):
+        user = "/" + "Users" + "/"
+        work = user + "runner/work/"
+        with patch.object(paths, "CHUNK", 13):
+            for encoding in ("utf8", "utf-16-le", "utf-16-be"):
+                for directory in ("1/", "pypdfium2/"):
+                    safe = (work + directory + "src/file.cc").encode(encoding)
+                    for offset in range(13):
+                        data = b"x" * offset + safe + b"\x00"
+                        self.assertEqual(b"".join(paths.checked_chunks(BytesIO(data), "lib")), data)
+                for bad in (work + "1", work + "10/src", work + "pypdfium2-dev/src",
+                            work + "_temp/other/src\x00", user + "runner/.cargo/src",
+                            work + "1/src" + user + "demo/secret", "/" + "Volumes" + "/disk/src"):
+                    with self.subTest(bad=bad, encoding=encoding), self.assertRaises(SystemExit):
+                        paths.check_stream(BytesIO(safe + bad.encode(encoding)), "lib")
+
+    def test_build_roots_outside_user_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env = {"CARGO_HOME": str(base / "cargo"), "CARGO_TARGET_DIR": str(base / "output"),
+                   "RUSTUP_HOME": str(base / "toolchains")}
+            with patch.dict(os.environ, env), patch.object(paths, "ROOT", base / "checkout"):
+                main = base / "main"
+                paths.ROOT.mkdir()
+                (paths.ROOT / ".git").write_text(
+                    f"gitdir: {main / '.git/worktrees/checkout'}\n", encoding="utf8")
+                for root in [paths.ROOT, main, *env.values()]:
+                    for encoding in ("utf8", "utf-16-le", "utf-16-be"):
+                        with self.subTest(root=root, encoding=encoding), self.assertRaises(SystemExit):
+                            paths.check_stream(BytesIO((str(root) + "/src").encode(encoding)), "lib")
+
+    def test_local_upstream_binaries_and_injected_paths(self):
+        target = paths.ROOT / "target"
+        ort = Path(os.environ.get("VEILDRAFT_TEST_NER", target / "ner")) / "libonnxruntime.1.23.2.dylib"
+        pdfium = Path(os.environ.get("VEILDRAFT_TEST_PDFIUM", target / "pdfium/libpdfium.dylib"))
+        ios = Path(os.environ.get("VEILDRAFT_TEST_IOS_ORT", target /
+                   "onnxruntime.xcframework/ios-arm64/onnxruntime.framework/onnxruntime"))
+        for lib in (ort, pdfium, ios):
+            with self.subTest(library=lib.name):
+                if not lib.is_file() or lib.suffix.lower() == ".dll":
+                    self.skipTest("Requires local Apple release input " + lib.name)
+                data = lib.read_bytes()
+                self.assertIn(b"/" + b"Users" + b"/runner/work/", data)
+                paths.check_stream(BytesIO(data), lib)
+                if lib == ort:
+                    # A different dependency path in the same binary must also fail.
+                    marker = b"/runner/work/_temp/"
+                    pos = data.index(marker) + len(marker)
+                    altered = data[:pos] + b"!" + data[pos + 1:]
+                    with self.assertRaisesRegex(SystemExit, "Private build path"):
+                        paths.check_stream(BytesIO(altered), lib)
+                for leak in ("/Users/demo/src", "/" + "Users" + "/runner/.cargo/src", str(paths.ROOT)):
+                    with self.assertRaisesRegex(SystemExit, "Private build path"):
+                        paths.check_stream(BytesIO(data + leak.encode()), lib)
+
     def test_compressed_archive_and_mounted_app(self):
         sample = BytesIO()
         with ZipFile(sample, "w", ZIP_DEFLATED) as archive:

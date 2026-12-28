@@ -221,6 +221,11 @@ pub(super) fn scan(text: &str, hits: &mut Vec<Hit>) {
 // 这些名称仅约束已勾选地区的扩展匹配，不新增公司候选，也不改变已识别
 // 的法人、分支机构或证券的原有类别。两部分都要求正向证据，不吸收任意词干。
 pub(super) fn institutions(text: &str) -> Vec<Hit> {
+    static LANDMARK: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            "^(?:[东西南北]?(?:路|街|道|巷|弄|大街|大道)|城|站|胡同|广场|地铁站|公交站|小区|园区|片区|社区)",
+        )
+    });
     static END: LazyLock<Regex> = LazyLock::new(|| {
         pattern(concat!(
             "^(?:(?:交通|理工|工业|农业|科技|工程|师范|医科|中医药|药科|财经|金融|商科|外国语|",
@@ -253,6 +258,13 @@ pub(super) fn institutions(text: &str) -> Vec<Hit> {
         };
         let end = place.end() + tail.end();
         let after = &text[end..];
+        // 路名、地标，以及行政区后直接接的机构类别都不足以证明专名。
+        if LANDMARK.is_match(after)
+            || (text[place.range()].ends_with(['省', '市', '区', '县'])
+                && matches!(tail.as_str(), "大学" | "学院" | "医院" | "银行"))
+        {
+            continue;
+        }
         // “大学生就业”“银行业”“银行卡”本身不构成机构证据。
         if (tail.as_str().ends_with("大学")
             && after.starts_with('生')

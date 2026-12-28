@@ -344,3 +344,64 @@ fn registered_region_guards_also_apply_to_plain_text_and_respect_explicit_blocks
         "[地区A]大学".as_bytes()
     );
 }
+
+#[test]
+fn selected_regions_in_roads_and_generic_institutions_are_not_exempt() {
+    for (place, phrase, want, count) in [
+        (
+            "海淀区",
+            "公司位于北京市海淀区，海淀区学院路沿线有三处物业。",
+            "公司位于北京市[地区A]，[地区A]学院路沿线有三处物业。",
+            2,
+        ),
+        ("广州", "广州大学城", "[地区A]大学城", 1),
+        ("杭州", "杭州学院路", "[地区A]学院路", 1),
+        ("上海", "上海大学路", "[地区A]大学路", 1),
+        ("苏州", "苏州医院路", "[地区A]医院路", 1),
+        (
+            "苏州",
+            "苏州银行街、苏州医院大道、苏州大学巷、苏州学院站",
+            "[地区A]银行街、[地区A]医院大道、[地区A]大学巷、[地区A]学院站",
+            4,
+        ),
+        (
+            "江苏省",
+            "江苏省医院由项目组跟进",
+            "[地区A]医院由项目组跟进",
+            1,
+        ),
+        ("武汉市", "武汉市医院门诊楼", "[地区A]医院门诊楼", 1),
+        ("南京市", "南京市大学出资", "[地区A]大学出资", 1),
+        ("海淀区", "海淀区学院", "[地区A]学院", 1),
+        ("长兴县", "长兴县银行", "[地区A]银行", 1),
+        ("南京", "南京大学", "南京大学", 0),
+        ("苏州", "苏州银行", "苏州银行", 0),
+        ("江苏省", "江苏省人民医院", "江苏省人民医院", 0),
+        ("武汉市", "武汉市第一医院", "武汉市第一医院", 0),
+        ("南京市", "南京市附属医院", "南京市附属医院", 0),
+    ] {
+        let mut p = new_project();
+        p.add(Kind::Region, place.into(), vec![]).unwrap();
+        let opts = Options {
+            included_regions: [place.into()].into(),
+            ..Default::default()
+        };
+        let leaks = p.doc_scan_residue(Format::Txt, phrase.as_bytes()).unwrap();
+        assert_eq!(
+            leaks
+                .iter()
+                .filter(|h| h.original == place)
+                .map(|h| h.count)
+                .sum::<usize>(),
+            count,
+            "{phrase}"
+        );
+        assert_eq!(
+            p.check_residue(phrase.as_bytes()).is_err(),
+            count > 0,
+            "{phrase}"
+        );
+        roundtrip(&mut p, phrase, &opts, want);
+        assert!(p.check_residue(want.as_bytes()).is_ok(), "{phrase}");
+    }
+}
